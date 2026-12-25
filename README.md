@@ -19,6 +19,19 @@ flowchart LR
 
 ---
 
+## Project Structure
+
+```text
+main.py, config.py, database.py, models.py, schemas.py, auth.py, rules.py
+routers/   auth.py, claims.py            # HTTP routes, RBAC, DB & audit logging
+services/  files.py, extraction.py       # Upload validation/storage, Gemini AI & math checks
+static/    index.html, styles.css, app.js # Vanilla HTML/CSS/JS frontend (no bundler)
+tests/     test_api.py                   # Isolated SQLite + FakeLLM + tmp_path uploads
+alembic/, samples/, uploads/
+```
+
+---
+
 ## Claim Lifecycle
 
 ```mermaid
@@ -116,7 +129,8 @@ erDiagram
 - **Custom proof requests:** Reviewers/admins can request mixed `text` and `file` items with strict `accepted_types` (`pdf`, `png`, `jpeg`) enforced with `415` on upload.
 - **Deduplication & soft deletes:** `SHA-256` `file_hash` lookup filters `is_deleted = false`; `claim_number` uses a partial unique index for active rows.
 - **Security & reliability:** `lifespan` shared async `genai.Client`, `SecretStr` config, `run_in_threadpool` for `pypdf`, magic-byte validation (`10 MB`, `10` pages), `30s` timeout, `system_instruction` untrusted-data framing, XSS-escaped card UI, and controlled `409` / `415` / `422` / `502` / `504` responses.
-- **Tests:** `21 passed` in `tests/test_api.py` using an isolated in-memory SQLite DB and `FakeLLM` dependency overrides.
+- **Vanilla frontend:** Split into `static/index.html`, `static/styles.css`, and `static/app.js` with no frameworks or build step—served via FastAPI (`GET /` and `/static`), featuring status filter triage, collapsible claim form, native `<dialog>` modals, delegated event handlers, and XSS-escaped rendering.
+- **Tests:** `21 passed` in `tests/test_api.py` using an isolated in-memory SQLite DB, `FakeLLM` dependency overrides, and an `autouse` `tmp_path` upload fixture.
 
 ---
 
@@ -128,7 +142,7 @@ erDiagram
 | Database schema | `4` PostgreSQL tables, `18` Alembic migrations |
 | RBAC roles | `3` (`employee`, `reviewer`, `admin`) |
 | Automated tests | `21 passed` (`tests/test_api.py`, ~`3.4s`) |
-| Python codebase | `2,647` lines (app + tests, excluding migrations/HTML) |
+| Python codebase | `2,708` lines across `13` files (app + tests, excluding migrations/static) |
 | Observed Gemini usage | `20` requests, `28,534` input / `3,802` output tokens (~`1,427` in / `190` out per packet) |
 | Max upload size | `10 MB` per file (magic-byte checked: `%PDF`, `PNG`, `JPEG`) |
 | Max PDF pages | `10` pages (`pypdf`, offloaded via `run_in_threadpool`) |
