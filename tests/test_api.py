@@ -2,6 +2,7 @@ import json
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -30,6 +31,13 @@ def override_get_db():
 
 app.dependency_overrides[get_db] = override_get_db
 client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_upload_dir(tmp_path, monkeypatch):
+    from routers import claims as claims_router
+
+    monkeypatch.setattr(claims_router, "UPLOAD_DIR", tmp_path)
 
 
 def _make_fake_llm(text: str | None):

@@ -4,1006 +4,164 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Claims AI</title>
-  <style>
-    * {
-      box-sizing: border-box;
-    }
-
-    body {
-      font-family: system-ui, -apple-system, sans-serif;
-      max-width: 820px;
-      margin: 2rem auto;
-      padding: 0 1rem;
-      color: #111827;
-      background: #f9fafb;
-    }
-
-    h1 {
-      margin: 0;
-    }
-
-    #msg {
-      font-weight: 500;
-      min-height: 1.25rem;
-      margin: 0.4rem 0 1rem;
-      font-size: 0.92rem;
-    }
-
-    .card {
-      background: #fff;
-      border: 1px solid #e5e7eb;
-      border-radius: 10px;
-      padding: 1rem 1.25rem;
-      margin-bottom: 1rem;
-      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
-    }
-
-    .row {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 0.6rem;
-      flex-wrap: wrap;
-    }
-
-    .actions {
-      display: flex;
-      gap: 0.4rem;
-      flex-wrap: wrap;
-      align-items: center;
-    }
-
-    input,
-    button {
-      padding: 0.5rem 0.75rem;
-      border-radius: 6px;
-      border: 1px solid #d1d5db;
-      font-size: 0.9rem;
-    }
-
-    button {
-      background: #2563eb;
-      color: #fff;
-      border: none;
-      cursor: pointer;
-      font-weight: 500;
-    }
-
-    button:hover {
-      opacity: 0.92;
-    }
-
-    button.approve {
-      background: #059669;
-    }
-
-    button.danger {
-      background: #dc2626;
-    }
-
-    button.secondary, label.btn-secondary {
-      background: #e5e7eb;
-      color: #111827;
-      padding: 0.32rem 0.62rem;
-      font-size: 0.78rem;
-      border-radius: 6px;
-      font-weight: 500;
-      cursor: pointer;
-      display: inline-block;
-    }
-
-    button.sm {
-      padding: 0.32rem 0.62rem;
-      font-size: 0.78rem;
-    }
-
-    .hidden {
-      display: none;
-    }
-
-    .claim-card {
-      border: 1px solid #e5e7eb;
-      border-radius: 8px;
-      padding: 0.9rem 1rem;
-      margin-bottom: 0.85rem;
-      background: #fff;
-    }
-
-    .claim-card:last-child {
-      margin-bottom: 0;
-    }
-
-    .claim-title {
-      font-weight: 600;
-      font-size: 1rem;
-    }
-
-    .claim-sub {
-      color: #6b7280;
-      font-size: 0.82rem;
-      margin-top: 0.15rem;
-    }
-
-    .badge {
-      display: inline-block;
-      padding: 0.15rem 0.5rem;
-      border-radius: 999px;
-      font-size: 0.72rem;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.02em;
-    }
-
-    .badge-id {
-      background: #f3f4f6;
-      color: #374151;
-      font-family: ui-monospace, monospace;
-      text-transform: none;
-    }
-
-    .badge-role {
-      background: #ede9fe;
-      color: #5b21b6;
-    }
-
-    .badge-pending {
-      background: #fef3c7;
-      color: #92400e;
-    }
-
-    .badge-approved {
-      background: #d1fae5;
-      color: #065f46;
-    }
-
-    .badge-rejected {
-      background: #fee2e2;
-      color: #991b1b;
-    }
-
-    .badge-closed {
-      background: #1f2937;
-      color: #fff;
-    }
-
-    .badge-ai-verified {
-      background: #d1fae5;
-      color: #065f46;
-    }
-
-    .badge-ai-mismatch {
-      background: #fee2e2;
-      color: #991b1b;
-    }
-
-    .badge-ai-stale {
-      background: #fef3c7;
-      color: #92400e;
-    }
-
-    .badge-ai-none {
-      background: #f3f4f6;
-      color: #4b5563;
-    }
-
-    .metrics {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-      gap: 0.6rem;
-      margin-top: 0.75rem;
-      padding: 0.65rem;
-      background: #f9fafb;
-      border-radius: 6px;
-    }
-
-    .metric-label {
-      font-size: 0.72rem;
-      color: #6b7280;
-      text-transform: uppercase;
-    }
-
-    .metric-value {
-      font-size: 0.98rem;
-      font-weight: 600;
-      margin-top: 0.1rem;
-    }
-
-    .section-label {
-      font-size: 0.72rem;
-      font-weight: 600;
-      color: #6b7280;
-      text-transform: uppercase;
-      margin: 0.75rem 0 0.35rem;
-    }
-
-    .chips {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.35rem;
-    }
-
-    .chip {
-      font-size: 0.78rem;
-      padding: 0.2rem 0.5rem;
-      border-radius: 5px;
-      background: #eff6ff;
-      color: #1e40af;
-      border: 1px solid #dbeafe;
-    }
-
-    .chip-missing {
-      background: #fef3c7;
-      color: #92400e;
-      border-color: #fde68a;
-    }
-
-    .note-box {
-      margin-top: 0.6rem;
-      padding: 0.45rem 0.65rem;
-      border-radius: 6px;
-      background: #f3f4f6;
-      color: #374151;
-      font-size: 0.82rem;
-    }
-
-    .warning-box {
-      margin-top: 0.65rem;
-      padding: 0.5rem 0.7rem;
-      border-radius: 6px;
-      background: #fef2f2;
-      border: 1px solid #fecaca;
-      color: #991b1b;
-      font-size: 0.82rem;
-    }
-
-    .warning-box div+div {
-      margin-top: 0.25rem;
-    }
-
-    .audit-box {
-      margin-top: 0.65rem;
-      padding: 0.55rem 0.7rem;
-      border-radius: 6px;
-      background: #f8fafc;
-      border: 1px solid #e2e8f0;
-      font-size: 0.8rem;
-      color: #334155;
-    }
-
-    .audit-row {
-      padding: 0.25rem 0;
-      border-bottom: 1px solid #e2e8f0;
-    }
-
-    .audit-row:last-child {
-      border-bottom: none;
-    }
-  </style>
+  <title>Claims Ledger</title>
+  <link rel="stylesheet" href="/static/styles.css" />
 </head>
 
 <body>
-  <div class="row">
-    <h1>Claims AI</h1>
-    <div id="user-info" class="actions hidden">
-      <span id="user-email" style="font-size:0.85rem; color:#4b5563;"></span>
-      <span id="user-role" class="badge badge-role"></span>
-      <button class="danger sm" onclick="logout()">Logout</button>
-    </div>
-  </div>
-  <p id="msg"></p>
+  <a href="#main-content" class="skip-link visually-hidden">Skip to main content</a>
 
-  <div id="auth-section" class="card">
-    <h3 style="margin-top:0;">Login / Register</h3>
-    <div class="row" style="justify-content:flex-start;">
-      <input id="email" type="email" placeholder="Email" />
-      <input id="password" type="password" placeholder="Password (min 6 chars)" />
-      <button onclick="login()">Login</button>
-      <button onclick="register()">Register</button>
-    </div>
-  </div>
-
-  <div id="app-section" class="hidden">
-    <div class="card">
-      <h3 style="margin:0 0 0.75rem;">Submit a New Claim</h3>
-      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:0.5rem; margin-bottom:0.65rem;">
-        <select id="f-category" style="padding:0.5rem 0.75rem; border-radius:6px; border:1px solid #d1d5db; font-size:0.9rem;">
-          <option value="Travel">Travel</option>
-          <option value="Meal">Meal</option>
-          <option value="Medical">Medical</option>
-          <option value="Motor">Motor</option>
-          <option value="Office Expense">Office Expense</option>
-          <option value="Other">Other</option>
-        </select>
-        <input id="f-title" type="text" placeholder="Title (e.g. Flight to Surat) *" />
-        <input id="f-number" type="text" placeholder="Ref / Booking / Claim #" />
-        <input id="f-amount" type="number" step="0.01" placeholder="Amount *" />
-        <input id="f-currency" type="text" maxlength="3" value="INR" placeholder="Currency (INR)" />
-        <input id="f-date" type="date" />
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <h1>Claims Ledger</h1>
+        <span class="brand-tag">Reimbursement &amp; proof verification</span>
       </div>
-      <div id="custom-fields" style="display:flex; flex-direction:column; gap:0.4rem; margin-bottom:0.5rem;"></div>
-      <div id="proof-fields" style="display:flex; flex-direction:column; gap:0.4rem; margin-bottom:0.65rem;"></div>
-      <div class="row" style="justify-content:flex-start;">
-        <button type="button" class="secondary sm" onclick="addCustomField()">+ Add custom field</button>
-        <button type="button" class="secondary sm" onclick="addProofField()">+ Add labeled proof</button>
-        <label class="btn-secondary">Main PDF/Image<input id="file" type="file" accept=".pdf,.png,.jpg,.jpeg" class="hidden" onchange="msg(this.files[0] ? `Selected main file: ${this.files[0].name}` : '')" /></label>
-        <button onclick="submitClaimForm()">Submit &amp; Verify Claim</button>
+      <div id="user-info" class="user-bar hidden">
+        <span id="user-email" class="user-email"></span>
+        <span id="user-role" class="badge badge-role"></span>
+        <button id="logout-btn" type="button" class="btn-secondary btn-sm">Sign out</button>
       </div>
     </div>
+  </header>
 
-    <div class="card">
-      <h3 style="margin-top:0;">Claims</h3>
-      <div id="claims-list"></div>
-    </div>
-  </div>
-
-  <script>
-    let currentUser = null;
-
-    const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (ch) => (
-      { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]
-    ));
-
-    const fmtMoney = (currency, val) =>
-      val == null ? "—" : `${esc(currency)} ${Number(val).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
-
-    const fmtLabel = (s) => esc(String(s).replace(/_/g, " "));
-
-    const msg = (text, isErr = false) => {
-      const el = document.getElementById("msg");
-      el.style.color = isErr ? "#dc2626" : "#059669";
-      el.textContent = text;
-    };
-
-    const getToken = () => localStorage.getItem("token");
-
-    async function updateUI() {
-      const loggedIn = !!getToken();
-      document.getElementById("auth-section").classList.toggle("hidden", loggedIn);
-      document.getElementById("app-section").classList.toggle("hidden", !loggedIn);
-      document.getElementById("user-info").classList.toggle("hidden", !loggedIn);
-      if (!loggedIn) {
-        currentUser = null;
-        return;
-      }
-      const meRes = await fetch("/me", { headers: { Authorization: `Bearer ${getToken()}` } });
-      if (meRes.status === 401) return logout();
-      currentUser = await meRes.json();
-      document.getElementById("user-email").textContent = currentUser.email;
-      document.getElementById("user-role").textContent = currentUser.role;
-      loadClaims();
-    }
-
-    async function register() {
-      const email = document.getElementById("email").value;
-      const password = document.getElementById("password").value;
-      const res = await fetch("/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        const errMsg = typeof data.detail === "string"
-          ? data.detail
-          : data.detail?.message || "Registration failed";
-        return msg(errMsg, true);
-      }
-      msg("Registered! Now click Login.");
-    }
-
-    async function login() {
-      const email = document.getElementById("email").value;
-      const password = document.getElementById("password").value;
-      const body = new URLSearchParams({ username: email, password });
-      const res = await fetch("/login", { method: "POST", body });
-      const data = await res.json();
-      if (!res.ok) return msg(data.detail, true);
-      localStorage.setItem("token", data.access_token);
-      msg("Logged in.");
-      updateUI();
-    }
-
-    function logout() {
-      localStorage.removeItem("token");
-      currentUser = null;
-      msg("Logged out.");
-      updateUI();
-    }
-
-    function addProofField() {
-      const container = document.getElementById("proof-fields");
-      const row = document.createElement("div");
-      row.className = "proof-field-row";
-      row.style.cssText = "display:flex; gap:0.4rem; align-items:center;";
-      row.innerHTML = `
-        <input type="text" class="pf-label" placeholder="Document label (e.g. Boarding Pass, Driving Licence)" style="flex:1;" />
-        <input type="file" class="pf-file" accept=".pdf,.png,.jpg,.jpeg" style="flex:1;" />
-        <button type="button" class="danger sm" onclick="this.parentElement.remove()">×</button>
-      `;
-      container.appendChild(row);
-    }
-
-    async function fillMissingField(id, field) {
-      const val = prompt(`Enter ${field.replace(/_/g, " ")}:`) || "";
-      if (!val.trim()) return;
-      const body = {};
-      body[field] = val.trim();
-      const res = await fetch(`/claims/${id}`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${getToken()}`,
-        },
-        body: JSON.stringify(body),
-      });
-      const data = await res.json();
-      if (!res.ok) return msg(data.detail || "Could not update claim.", true);
-      msg(`Updated ${field.replace(/_/g, " ")} on claim #${id}.`);
-      loadClaims();
-    }
-
-    async function proceedWithoutProof(id) {
-      const reason = prompt("Confirm why you are proceeding without the missing proof(s):") || "";
-      if (!reason.trim()) return msg("Reason is required to proceed without proof.", true);
-      const res = await fetch(`/claims/${id}/proceed`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${getToken()}`,
-        },
-        body: JSON.stringify({ reason }),
-      });
-      const data = await res.json();
-      if (!res.ok) return msg(data.detail || "Could not record confirmation.", true);
-      msg(`Recorded waiver for claim #${id} in audit log.`);
-      loadClaims();
-    }
-
-    function addCustomField() {
-      const container = document.getElementById("custom-fields");
-      const row = document.createElement("div");
-      row.className = "custom-field-row";
-      row.style.cssText = "display:flex; gap:0.4rem; align-items:center;";
-      row.innerHTML = `
-        <input type="text" class="cf-key" placeholder="Field name (e.g. PNR, Patient, Reason)" style="flex:1;" />
-        <input type="text" class="cf-val" placeholder="Value" style="flex:1;" />
-        <button type="button" class="danger sm" onclick="this.parentElement.remove()">×</button>
-      `;
-      container.appendChild(row);
-    }
-
-    async function submitClaimForm() {
-      const title = document.getElementById("f-title").value.trim();
-      const claimNumber = document.getElementById("f-number").value.trim() || null;
-      const amount = parseFloat(document.getElementById("f-amount").value);
-      const currency = (document.getElementById("f-currency").value || "INR").toUpperCase();
-      const category = document.getElementById("f-category").value;
-      const expenseDate = document.getElementById("f-date").value;
-      const files = Array.from(document.getElementById("file").files);
-      const details = {};
-      for (const row of document.querySelectorAll(".custom-field-row")) {
-        const k = row.querySelector(".cf-key").value.trim();
-        const v = row.querySelector(".cf-val").value.trim();
-        if (k && v) details[k] = v;
-      }
-
-      if (!title || !amount || !expenseDate) {
-        return msg("Please fill Title, Amount, and Date.", true);
-      }
-
-      msg("Submitting claim...");
-      const res = await fetch("/claims", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${getToken()}`,
-        },
-        body: JSON.stringify({
-          title,
-          claim_number: claimNumber,
-          amount,
-          currency,
-          category,
-          expense_date: expenseDate,
-          details,
-        }),
-      });
-      const claim = await res.json();
-      if (!res.ok) {
-        const errMsg = typeof claim.detail === "string"
-          ? claim.detail
-          : claim.detail?.message || "Could not submit claim.";
-        return msg(errMsg, true);
-      }
-
-      let attached = 0;
-      for (const f of files) {
-        const form = new FormData();
-        form.append("file", f);
-        form.append("label", "main");
-        const attRes = await fetch(`/claims/${claim.id}/attachments`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${getToken()}` },
-          body: form,
-        });
-        if (attRes.ok) attached++;
-      }
-
-      for (const row of document.querySelectorAll(".proof-field-row")) {
-        const lbl = row.querySelector(".pf-label").value.trim() || "supporting";
-        const f = row.querySelector(".pf-file").files[0];
-        if (!f) continue;
-        const form = new FormData();
-        form.append("file", f);
-        form.append("label", lbl);
-        const attRes = await fetch(`/claims/${claim.id}/attachments`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${getToken()}` },
-          body: form,
-        });
-        if (attRes.ok) attached++;
-      }
-
-      let verifyNote = "";
-      if (attached > 0) {
-        msg(`Verifying ${attached} attached proof(s) with AI...`);
-        const vRes = await fetch(`/claims/${claim.id}/verify`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${getToken()}` },
-        });
-        if (vRes.ok) {
-          const verified = await vRes.json();
-          verifyNote = verified.review_warnings?.length
-            ? ` — ${verified.review_warnings.length} mismatch(es) flagged for reviewer`
-            : " — proof verified";
-        }
-      }
-
-      document.getElementById("f-title").value = "";
-      document.getElementById("f-number").value = "";
-      document.getElementById("f-amount").value = "";
-      document.getElementById("f-date").value = "";
-      document.getElementById("file").value = "";
-      document.getElementById("custom-fields").innerHTML = "";
-      document.getElementById("proof-fields").innerHTML = "";
-      msg(`Submitted claim #${claim.id}${attached ? ` with ${attached} proof${attached === 1 ? "" : "s"}` : ""}${verifyNote}.`);
-      loadClaims();
-    }
-
-    async function reviewClaim(id, status) {
-      let note = "";
-      if (status === "rejected") {
-        note = prompt("Reason for rejection (required):") || "";
-        if (!note.trim()) return msg("Rejection requires a review note.", true);
-      } else {
-        note = prompt("Optional approval note:") || "";
-      }
-      const res = await fetch(`/claims/${id}/review`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${getToken()}`,
-        },
-        body: JSON.stringify({ status, review_note: note }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        const errMsg = typeof data.detail === "string"
-          ? data.detail
-          : data.detail?.message || "Review failed";
-        return msg(errMsg, true);
-      }
-      msg(`Claim #${id} marked ${status}.`);
-      loadClaims();
-    }
-
-    function toggleRequestForm(id) {
-      const box = document.getElementById(`req-form-${id}`);
-      if (!box.classList.contains("hidden")) {
-        box.classList.add("hidden");
-        return;
-      }
-      const rows = document.getElementById(`req-rows-${id}`);
-      if (!rows.children.length) addRequestRow(id);
-      box.classList.remove("hidden");
-    }
-
-    function addRequestRow(id) {
-      const rows = document.getElementById(`req-rows-${id}`);
-      const row = document.createElement("div");
-      row.className = "req-input-row";
-      row.style.cssText = "display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center; margin-bottom:0.4rem;";
-      row.innerHTML = `
-        <input type="text" class="rq-label" placeholder="Label (e.g. Boarding Pass, GST No)" style="flex:2; min-width:160px;" />
-        <select class="rq-kind" onchange="this.nextElementSibling.style.display = this.value === 'file' ? 'inline-block' : 'none'" style="padding:0.45rem; border-radius:6px; border:1px solid #d1d5db;">
-          <option value="file">File</option>
-          <option value="text">Text</option>
-        </select>
-        <select class="rq-type" style="padding:0.45rem; border-radius:6px; border:1px solid #d1d5db;">
-          <option value="">PDF / PNG / JPEG</option>
-          <option value="pdf">PDF only</option>
-          <option value="png">PNG only</option>
-          <option value="jpeg">JPEG only</option>
-          <option value="png,jpeg">PNG / JPEG</option>
-        </select>
-        <button type="button" class="danger sm" onclick="this.parentElement.remove()">×</button>
-      `;
-      rows.appendChild(row);
-    }
-
-    async function submitRequestInfo(id) {
-      const rows = Array.from(document.querySelectorAll(`#req-rows-${id} .req-input-row`));
-      let sent = 0;
-      for (const row of rows) {
-        const label = row.querySelector(".rq-label").value.trim();
-        const kind = row.querySelector(".rq-kind").value;
-        const typeVal = row.querySelector(".rq-type").value;
-        if (!label) continue;
-        const accepted_types = kind === "file" && typeVal ? typeVal.split(",") : null;
-        const res = await fetch(`/claims/${id}/request-info`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${getToken()}`,
-          },
-          body: JSON.stringify({ label, kind, accepted_types }),
-        });
-        if (!res.ok) {
-          const data = await res.json();
-          return msg(data.detail || "Could not request info.", true);
-        }
-        sent++;
-      }
-      if (!sent) return msg("Add at least one label.", true);
-      msg(`Sent ${sent} proof/field request(s) on claim #${id}.`);
-      loadClaims();
-    }
-
-    async function fulfillTextRequest(id, label) {
-      const val = (prompt(`Enter ${label}:`) || "").trim();
-      if (!val) return;
-      const details = {};
-      details[label] = val;
-      const res = await fetch(`/claims/${id}`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${getToken()}`,
-        },
-        body: JSON.stringify({ details }),
-      });
-      const data = await res.json();
-      if (!res.ok) return msg(data.detail || "Could not save field.", true);
-      msg(`Provided '${label}' on claim #${id}. Re-verify with AI when ready.`);
-      loadClaims();
-    }
-
-    async function fulfillFileRequest(id, label, input) {
-      const file = input.files[0];
-      if (!file) return;
-      const form = new FormData();
-      form.append("file", file);
-      form.append("label", label);
-      const res = await fetch(`/claims/${id}/attachments`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${getToken()}` },
-        body: form,
-      });
-      const data = await res.json();
-      input.value = "";
-      if (!res.ok) return msg(data.detail || "Could not upload proof.", true);
-      msg(`Uploaded '${label}' (${data.filename}) on claim #${id}. Re-verify with AI when ready.`);
-      loadClaims();
-    }
-
-    async function verifyClaim(id) {
-      msg(`Verifying claim #${id} against attached proof(s)...`);
-      const res = await fetch(`/claims/${id}/verify`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${getToken()}` },
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        const errMsg = typeof data.detail === "string"
-          ? data.detail
-          : data.detail?.message || "Verification failed.";
-        return msg(errMsg, true);
-      }
-      if (data.review_warnings?.length) {
-        msg(`Verification found ${data.review_warnings.length} mismatch(es) on claim #${id}.`, true);
-      } else {
-        msg(`Claim #${id} verified! User values match attached proof(s).`);
-      }
-      loadClaims();
-    }
-
-    async function closeClaim(id) {
-      if (!confirm("Permanently close this claim? This cannot be undone.")) return;
-      const res = await fetch(`/claims/${id}/close`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${getToken()}` },
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        return msg(data.detail || "Could not close claim.", true);
-      }
-      msg(`Claim #${id} permanently closed.`);
-      loadClaims();
-    }
-
-    async function followupClaim(id) {
-      const note = prompt("Enter your follow-up note / justification:") || "";
-      if (!note.trim()) return msg("Follow-up note cannot be empty.", true);
-      const res = await fetch(`/claims/${id}/followup`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${getToken()}`,
-        },
-        body: JSON.stringify({ note }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        const errMsg = typeof data.detail === "string"
-          ? data.detail
-          : data.detail?.message || "Follow-up failed";
-        return msg(errMsg, true);
-      }
-      msg(`Follow-up submitted for claim #${id}. Status reset to pending.`);
-      loadClaims();
-    }
-
-    async function openAuthedBlob(url) {
-      const res = await fetch(url, {
-        headers: { Authorization: `Bearer ${getToken()}` },
-      });
-      if (!res.ok) {
-        const data = await res.json();
-        return msg(data.detail || "Could not load file.", true);
-      }
-      const blob = await res.blob();
-      const objUrl = URL.createObjectURL(blob);
-      window.open(objUrl, "_blank", "noopener");
-      setTimeout(() => URL.revokeObjectURL(objUrl), 60_000);
-    }
-
-    function viewFile(id) {
-      openAuthedBlob(`/claims/${id}/file`);
-    }
-
-    function viewAttachment(claimId, attachmentId) {
-      openAuthedBlob(`/claims/${claimId}/attachments/${attachmentId}/file`);
-    }
-
-    async function attachFile(claimId, input) {
-      const file = input.files[0];
-      if (!file) return;
-      const lbl = prompt("Document label (e.g. Driving Licence, Boarding Pass, GST Invoice):") || "supporting";
-      const form = new FormData();
-      form.append("file", file);
-      form.append("label", lbl.trim() || "supporting");
-      msg(`Attaching ${file.name}...`);
-      const res = await fetch(`/claims/${claimId}/attachments`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${getToken()}` },
-        body: form,
-      });
-      const data = await res.json();
-      input.value = "";
-      if (!res.ok) {
-        return msg(data.detail || "Could not attach file.", true);
-      }
-      msg(`Attached ${data.filename} to claim #${claimId}.`);
-      loadClaims();
-    }
-
-    async function toggleAudit(id) {
-      const box = document.getElementById(`audit-${id}`);
-      if (!box.classList.contains("hidden")) {
-        box.classList.add("hidden");
-        return;
-      }
-      const res = await fetch(`/claims/${id}/audit`, {
-        headers: { Authorization: `Bearer ${getToken()}` },
-      });
-      if (!res.ok) {
-        const data = await res.json();
-        return msg(data.detail || "Could not load audit trail.", true);
-      }
-      const logs = await res.json();
-      box.innerHTML = logs.length
-        ? logs.map(l => {
-          const ts = esc(new Date(l.created_at).toLocaleString("en-IN"));
-          const transition = l.old_status && l.new_status && l.old_status !== l.new_status
-            ? ` (${esc(l.old_status)} → ${esc(l.new_status)})`
-            : "";
-          const note = l.note ? ` — ${esc(l.note)}` : "";
-          return `<div class="audit-row"><strong>${esc(l.action)}</strong>${transition} by ${esc(l.actor_email || `user #${Number(l.actor_id)}`)} &middot; ${ts}${note}</div>`;
-        }).join("")
-        : "<div>No audit entries yet.</div>";
-      box.classList.remove("hidden");
-    }
-
-    function renderClaim(c) {
-      const statusCls = `badge-${esc(c.status)}`;
-      const isReviewerOrAdmin = currentUser && (currentUser.role === "reviewer" || currentUser.role === "admin");
-      const canReview = !c.is_closed && isReviewerOrAdmin && (
-        currentUser.role === "admin" ||
-        (c.user_id !== currentUser.id && c.status === "pending")
-      );
-      const canDelete = !c.is_closed && currentUser && (currentUser.role === "admin" || c.user_id === currentUser.id);
-      const canFollowup = !c.is_closed && currentUser && c.user_id === currentUser.id && c.status === "rejected";
-      const canClose = !c.is_closed && currentUser && currentUser.role === "admin" && c.status !== "pending";
-
-      const detailsEntries = Object.entries(c.details || {});
-      const details = detailsEntries.length
-        ? `<div class="section-label">Details</div>
-           <div class="chips">
-             ${detailsEntries.map(([k, v]) => `<span class="chip">${fmtLabel(k)}: <strong>${esc(v)}</strong></span>`).join("")}
-           </div>`
-        : "";
-
-      const timeline = c.timeline?.length
-        ? `<div class="section-label">Timeline</div>
-           <div class="chips">
-             ${c.timeline.map(t => `<span class="chip">${fmtLabel(t.event)}: <strong>${esc(t.event_date)}</strong></span>`).join("")}
-           </div>`
-        : "";
-
-      const aiStatus = c.last_verified_status;
-      let aiBadge = `<span class="badge badge-ai-none">AI: not verified</span>`;
-      if (aiStatus === "verified") {
-        aiBadge = `<span class="badge badge-ai-verified">AI: verified</span>`;
-      } else if (aiStatus === "mismatch") {
-        aiBadge = `<span class="badge badge-ai-mismatch">AI: mismatch</span>`;
-      } else if (aiStatus === "stale") {
-        aiBadge = `<span class="badge badge-ai-stale">AI: stale (re-verify)</span>`;
-      }
-
-      const canRequestInfo = !c.is_closed && isReviewerOrAdmin;
-      const isOwner = currentUser && currentUser.id === c.user_id;
-      const reqItems = c.requested_items?.length
-        ? `<div class="section-label">Requested by Reviewer</div>
-           <div class="chips" style="align-items:center;">
-             ${c.requested_items.map(r => {
-               if (r.fulfilled) {
-                 return `<span class="chip" style="background:#d1fae5; color:#065f46; border-color:#a7f3d0;">✓ ${esc(r.label)}</span>`;
-               }
-               if (!c.is_closed && (isOwner || (currentUser && currentUser.role === "admin"))) {
-                 const acceptAttr = r.accepted_types?.length
-                   ? r.accepted_types.map(t => t === "jpeg" ? ".jpg,.jpeg" : `.${t}`).join(",")
-                   : ".pdf,.png,.jpg,.jpeg";
-                 const typeHint = r.accepted_types?.length ? ` (${r.accepted_types.map(t => t.toUpperCase()).join("/")})` : "";
-                 return r.kind === "file"
-                   ? `<label class="chip chip-missing" style="cursor:pointer;">↑ Upload ${esc(r.label)}${typeHint}<input type="file" accept="${acceptAttr}" class="hidden" onchange="fulfillFileRequest(${Number(c.id)}, '${esc(r.label)}', this)" /></label>`
-                   : `<button type="button" class="chip chip-missing" style="cursor:pointer;" onclick="fulfillTextRequest(${Number(c.id)}, '${esc(r.label)}')">+ Fill ${esc(r.label)}</button>`;
-               }
-               return `<span class="chip chip-missing">${esc(r.label)} (${esc(r.kind)})</span>`;
-             }).join("")}
-           </div>`
-        : "";
-
-      const missing = c.missing_fields?.length
-        ? `<div class="section-label">Missing Proofs / Fields</div>
-           <div class="chips" style="align-items:center;">
-             ${c.missing_fields.map(f => {
-               const editable = f !== "signature" && !c.is_closed && currentUser && (currentUser.id === c.user_id || currentUser.role === "admin");
-               return editable
-                 ? `<button type="button" class="chip chip-missing" style="cursor:pointer;" onclick="fillMissingField(${Number(c.id)}, '${esc(f)}')">+ Add ${fmtLabel(f)}</button>`
-                 : `<span class="chip chip-missing">${fmtLabel(f)}</span>`;
-             }).join("")}
-             ${!c.is_closed && currentUser && currentUser.id === c.user_id ? `<button class="secondary sm" onclick="proceedWithoutProof(${Number(c.id)})">Proceed without proof</button>` : ""}
-           </div>`
-        : "";
-
-      const reviewNote = c.review_note
-        ? `<div class="note-box"><strong>Review note:</strong> ${esc(c.review_note)}${c.reviewed_by ? ` (by ${esc(c.reviewed_by_email || `user #${Number(c.reviewed_by)}`)})` : ""}</div>`
-        : "";
-
-      const attachments = c.attachments?.length
-        ? `<div class="section-label">Attachments (${c.attachments.length})</div>
-           <div class="chips">
-             ${c.attachments.map(a => `<button class="chip" style="cursor:pointer;" onclick="viewAttachment(${Number(c.id)}, ${Number(a.id)})"><strong>${esc(a.label || "file")}:</strong> ${esc(a.filename)}</button>`).join("")}
-           </div>`
-        : "";
-
-      const warnings = c.review_warnings?.length
-        ? `<div class="warning-box">
-             ${c.review_warnings.map(w => `<div><strong>Warning:</strong> ${esc(w)}</div>`).join("")}
-           </div>`
-        : "";
-
-      return `
-        <div class="claim-card">
-          <div class="row">
-            <div>
-              <span class="claim-title">${esc(c.title)}</span>
-              ${c.claim_number ? `<span class="badge badge-id">${esc(c.claim_number)}</span>` : ""}
-              <span class="badge ${statusCls}">${esc(c.status)}</span>
-              ${aiBadge}
-              ${c.is_closed ? `<span class="badge badge-closed">closed</span>` : ""}
-              <div class="claim-sub">${esc(c.category)} &middot; Expense date: ${esc(c.expense_date)}</div>
-            </div>
-            <div class="actions">
-              ${c.attachments?.length ? `<button class="secondary sm" onclick="verifyClaim(${Number(c.id)})">Verify Proof</button>` : ""}
-              ${canDelete ? `<label class="btn-secondary">Attach<input type="file" accept=".pdf,.png,.jpg,.jpeg" class="hidden" onchange="attachFile(${Number(c.id)}, this)" /></label>` : ""}
-              ${c.file_key && !c.attachments?.length ? `<button class="secondary sm" onclick="viewFile(${Number(c.id)})">View File</button>` : ""}
-              <button class="secondary sm" onclick="toggleAudit(${Number(c.id)})">Audit</button>
-              ${canRequestInfo ? `<button class="secondary sm" onclick="toggleRequestForm(${Number(c.id)})">Request Proof</button>` : ""}
-              ${canFollowup ? `<button class="sm" onclick="followupClaim(${Number(c.id)})">Follow Up</button>` : ""}
-              ${canReview ? `<button class="approve sm" onclick="reviewClaim(${Number(c.id)}, 'approved')">Approve</button>` : ""}
-              ${canReview ? `<button class="danger sm" onclick="reviewClaim(${Number(c.id)}, 'rejected')">Reject</button>` : ""}
-              ${canClose ? `<button class="sm" style="background:#1f2937;" onclick="closeClaim(${Number(c.id)})">Close</button>` : ""}
-              ${canDelete ? `<button class="danger sm" onclick="deleteClaim(${Number(c.id)})">Delete</button>` : ""}
-            </div>
-          </div>
-
-          <div class="metrics">
-            <div>
-              <div class="metric-label">Total Claimed</div>
-              <div class="metric-value">${fmtMoney(c.currency, c.amount)}</div>
-            </div>
-            ${c.estimated_repair_cost != null ? `
-            <div>
-              <div class="metric-label">Repair / Invoice</div>
-              <div class="metric-value">${fmtMoney(c.currency, c.estimated_repair_cost)}</div>
-            </div>` : ""}
-            ${c.indicative_net_amount != null ? `
-            <div>
-              <div class="metric-label">Indicative Net</div>
-              <div class="metric-value">${fmtMoney(c.currency, c.indicative_net_amount)}</div>
-            </div>` : ""}
-            ${(c.incident_date || c.submission_date) ? `
-            <div>
-              <div class="metric-label">Incident / Submitted</div>
-              <div class="metric-value" style="font-size:0.84rem; font-weight:500;">
-                ${esc(c.incident_date ?? "—")} / ${esc(c.submission_date ?? "—")}
-              </div>
-            </div>` : ""}
-          </div>
-
-          ${details}
-          ${timeline}
-          ${reqItems}
-          ${missing}
-          ${attachments}
-          ${reviewNote}
-          ${warnings}
-          <div id="req-form-${Number(c.id)}" class="audit-box hidden">
-            <div style="font-weight:600; margin-bottom:0.4rem;">Request additional fields / proofs</div>
-            <div id="req-rows-${Number(c.id)}"></div>
-            <div class="actions" style="margin-top:0.3rem;">
-              <button type="button" class="secondary sm" onclick="addRequestRow(${Number(c.id)})">+ Add row</button>
-              <button type="button" class="sm" onclick="submitRequestInfo(${Number(c.id)})">Send Request</button>
-            </div>
-          </div>
-          <div id="audit-${Number(c.id)}" class="audit-box hidden"></div>
+  <main id="main-content" tabindex="-1">
+    <!-- Auth View -->
+    <section id="auth-section" class="auth-shell">
+      <div class="panel">
+        <div class="auth-tabs" role="tablist" aria-label="Account access">
+          <button id="tab-login" type="button" class="auth-tab" role="tab" aria-selected="true" aria-controls="auth-form">Sign in</button>
+          <button id="tab-register" type="button" class="auth-tab" role="tab" aria-selected="false" aria-controls="auth-form">Create account</button>
         </div>
-      `;
-    }
+        <div class="panel-body">
+          <form id="auth-form" class="auth-form" novalidate>
+            <div class="field">
+              <label for="auth-email">Work email</label>
+              <input id="auth-email" name="email" type="email" autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false" required />
+            </div>
+            <div class="field">
+              <label for="auth-password">Password</label>
+              <input id="auth-password" name="password" type="password" autocomplete="current-password" minlength="6" aria-describedby="auth-pw-hint" required />
+              <span id="auth-pw-hint" class="field-hint">At least 6 characters.</span>
+            </div>
+            <div id="auth-error" class="field-error" role="alert"></div>
+            <button id="auth-submit" type="submit" class="btn-primary">Sign in</button>
+          </form>
+        </div>
+      </div>
+    </section>
 
-    async function loadClaims() {
-      const res = await fetch("/claims", {
-        headers: { Authorization: `Bearer ${getToken()}` },
-      });
-      if (res.status === 401) return logout();
-      const claims = await res.json();
-      document.getElementById("claims-list").innerHTML = claims.length
-        ? claims.map(renderClaim).join("")
-        : "<p style='color:#6b7280; margin:0;'>No claims yet.</p>";
-    }
+    <!-- Authenticated App View -->
+    <div id="app-section" class="hidden">
+      <!-- Summary / Filter Strip -->
+      <div class="filter-strip" role="group" aria-label="Filter claims by status">
+        <button type="button" class="filter-btn" data-filter="all" aria-pressed="true">
+          <span id="count-all" class="filter-count">0</span>
+          <span class="filter-label">All claims</span>
+        </button>
+        <button type="button" class="filter-btn" data-filter="pending" aria-pressed="false">
+          <span id="count-pending" class="filter-count">0</span>
+          <span class="filter-label">Pending review</span>
+        </button>
+        <button type="button" class="filter-btn" data-filter="attention" aria-pressed="false">
+          <span id="count-attention" class="filter-count">0</span>
+          <span class="filter-label">Needs attention</span>
+        </button>
+        <button type="button" class="filter-btn" data-filter="approved" aria-pressed="false">
+          <span id="count-approved" class="filter-count">0</span>
+          <span class="filter-label">Approved</span>
+        </button>
+      </div>
 
-    async function deleteClaim(id) {
-      await fetch(`/claims/${id}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${getToken()}` },
-      });
-      loadClaims();
-    }
+      <!-- Submit New Claim Panel -->
+      <details id="new-claim-details" class="panel new-claim-panel" open>
+        <summary>Submit a new claim</summary>
+        <form id="new-claim-form" class="panel-body" novalidate>
+          <div class="form-grid">
+            <div class="field">
+              <label for="f-category">Category</label>
+              <select id="f-category" name="category">
+                <option value="Travel">Travel</option>
+                <option value="Meal">Meal</option>
+                <option value="Medical">Medical</option>
+                <option value="Motor">Motor</option>
+                <option value="Office Expense">Office Expense</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="f-title">Title <span aria-hidden="true">*</span></label>
+              <input id="f-title" name="title" type="text" minlength="3" maxlength="100" required />
+            </div>
+            <div class="field">
+              <label for="f-number">Reference / Booking #</label>
+              <input id="f-number" name="claim_number" type="text" maxlength="100" autocorrect="off" spellcheck="false" />
+            </div>
+            <div class="field">
+              <label for="f-amount">Amount <span aria-hidden="true">*</span></label>
+              <input id="f-amount" name="amount" type="number" step="0.01" min="0.01" required />
+            </div>
+            <div class="field">
+              <label for="f-currency">Currency</label>
+              <input id="f-currency" name="currency" type="text" maxlength="3" value="INR" pattern="[A-Za-z]{3}" autocorrect="off" spellcheck="false" />
+            </div>
+            <div class="field">
+              <label for="f-date">Expense date <span aria-hidden="true">*</span></label>
+              <input id="f-date" name="expense_date" type="date" required />
+            </div>
+          </div>
 
-    updateUI();
-  </script>
+          <div id="custom-fields" class="form-stack"></div>
+          <div id="proof-fields" class="form-stack"></div>
+
+          <div class="form-footer">
+            <div class="btn-group">
+              <button id="add-custom-field-btn" type="button" class="btn-secondary btn-sm">+ Custom field</button>
+              <button id="add-proof-field-btn" type="button" class="btn-secondary btn-sm">+ Labeled proof</button>
+              <label class="btn btn-secondary btn-sm">
+                Choose main file
+                <input id="f-main-file" type="file" accept=".pdf,.png,.jpg,.jpeg" class="visually-hidden" />
+              </label>
+              <span id="main-file-name" class="file-selected">No main file selected</span>
+            </div>
+            <button id="submit-claim-btn" type="submit" class="btn-primary">Submit &amp; verify</button>
+          </div>
+        </form>
+      </details>
+
+      <!-- Claims List -->
+      <section aria-labelledby="claims-heading">
+        <h2 id="claims-heading" class="visually-hidden">Claims</h2>
+        <div id="claims-list" class="claims-list"></div>
+      </section>
+    </div>
+  </main>
+
+  <!-- Live toast notification -->
+  <div id="status-banner" class="status-banner" role="status" aria-live="polite"></div>
+
+  <!-- Reusable Native Modal Dialog (replaces window.prompt / window.confirm) -->
+  <dialog id="action-dialog" aria-labelledby="dialog-title">
+    <form method="dialog" id="dialog-form">
+      <div class="dialog-head">
+        <h1 id="dialog-title">Confirm action</h1>
+      </div>
+      <div class="dialog-body">
+        <p id="dialog-desc"></p>
+        <div id="dialog-input-wrap" class="field hidden">
+          <label id="dialog-input-label" for="dialog-input">Details</label>
+          <textarea id="dialog-input" maxlength="500"></textarea>
+          <div id="dialog-error" class="field-error" role="alert"></div>
+        </div>
+      </div>
+      <div class="dialog-foot">
+        <button id="dialog-cancel" type="submit" value="cancel" class="btn-secondary" formnovalidate>Cancel</button>
+        <button id="dialog-confirm" type="submit" value="confirm" class="btn-primary">Confirm</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/static/app.js" defer></script>
 </body>
 
 </html>
