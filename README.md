@@ -120,6 +120,25 @@ erDiagram
 
 ---
 
+## Limits & Observed Metrics
+
+| Metric | Value |
+| --- | --- |
+| API endpoints | `21` (`2` system, `3` auth, `16` claims / AI / workflow / audit) |
+| Database schema | `4` PostgreSQL tables, `18` Alembic migrations |
+| RBAC roles | `3` (`employee`, `reviewer`, `admin`) |
+| Automated tests | `21 passed` (`tests/test_api.py`, ~`3.4s`) |
+| Python codebase | `2,647` lines (app + tests, excluding migrations/HTML) |
+| Observed Gemini usage | `20` requests, `28,534` input / `3,802` output tokens (~`1,427` in / `190` out per packet) |
+| Max upload size | `10 MB` per file (magic-byte checked: `%PDF`, `PNG`, `JPEG`) |
+| Max PDF pages | `10` pages (`pypdf`, offloaded via `run_in_threadpool`) |
+| AI request timeout | `30s` (`asyncio.timeout`) |
+| JWT expiry | `60 min` (`HS256`, Argon2 password hashing) |
+| File dedupe hash | `SHA-256` (`64`-char hex, active rows only) |
+| Max claim amount | `10,000,000` (with `> 2x` repair-cost sanity check) |
+
+---
+
 ## Endpoints
 
 | Group | Method | Path | Purpose |
