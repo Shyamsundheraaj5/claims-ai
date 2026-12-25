@@ -130,6 +130,7 @@ class ClaimCreate(BaseModel):
             "assessment_worksheet)."
         ),
     )
+    details: dict[str, str] = Field(default_factory=dict)
 
     @field_validator("driving_licence_number", "police_report_reference", mode="before")
     @classmethod
@@ -193,14 +194,47 @@ class ClaimPacketExtract(BaseModel):
 
 
 # 2. What the API returns in GET /claims and POST /claims
+class AttachmentResponse(BaseModel):
+    id: int
+    filename: str
+    label: str = "supporting"
+    content_type: str
+    uploaded_by: int
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class RequestedItem(BaseModel):
+    id: str
+    label: str
+    kind: Literal["text", "file"]
+    accepted_types: list[Literal["pdf", "png", "jpeg"]] | None = None
+    fulfilled: bool = False
+    value: str | None = None
+
+
+class ClaimRequestInfoBody(BaseModel):
+    label: str = Field(..., min_length=1, max_length=100)
+    kind: Literal["text", "file"] = "file"
+    accepted_types: list[Literal["pdf", "png", "jpeg"]] | None = None
+
+
 class ClaimResponse(ClaimCreate):
     id: int
     user_id: int
     status: ClaimStatus = ClaimStatus.PENDING
+    is_closed: bool = False
     details: dict[str, str] = Field(default_factory=dict)
+    requested_items: list[RequestedItem] = Field(default_factory=list)
     review_warnings: list[str] = Field(default_factory=list)
+    last_verified_at: datetime | None = None
+    last_verified_status: str | None = None
+    file_key: str | None = None
+    attachments: list[AttachmentResponse] = Field(default_factory=list)
     review_note: str | None = None
     reviewed_by: int | None = None
+    reviewed_by_email: str | None = None
     reviewed_at: datetime | None = None
     created_at: datetime
 
@@ -224,10 +258,31 @@ class ClaimReviewRequest(BaseModel):
     review_note: str | None = Field(default=None, max_length=500)
 
 
+class ClaimFollowupRequest(BaseModel):
+    note: str = Field(..., min_length=1, max_length=500)
+
+
+class ClaimUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=3, max_length=100)
+    claim_number: str | None = Field(default=None, max_length=100)
+    amount: float | None = Field(default=None, gt=0, le=10_000_000)
+    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    category: str | None = None
+    expense_date: date | None = None
+    driving_licence_number: str | None = Field(default=None, max_length=50)
+    police_report_reference: str | None = Field(default=None, max_length=100)
+    details: dict[str, str] | None = None
+
+
+class ClaimProceedRequest(BaseModel):
+    reason: str = Field(..., min_length=1, max_length=500)
+
+
 class AuditLogResponse(BaseModel):
     id: int
     claim_id: int
     actor_id: int
+    actor_email: str | None = None
     action: str
     old_status: str | None = None
     new_status: str | None = None

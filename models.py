@@ -34,13 +34,18 @@ class Claim(Base):
     signature_present: Mapped[bool | None] = mapped_column(nullable=True)
     timeline: Mapped[list[dict]] = mapped_column(JSON, default=list)
     details: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
+    requested_items: Mapped[list[dict]] = mapped_column(JSON, default=list)
     review_warnings: Mapped[list[str]] = mapped_column(JSON, default=list)
+    last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_verified_status: Mapped[str | None] = mapped_column(String(30), nullable=True)
     file_hash: Mapped[str | None] = mapped_column(
         String(64), index=True, nullable=True
     )
+    file_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
     status: Mapped[ClaimStatus] = mapped_column(
         SAEnum(ClaimStatus), default=ClaimStatus.PENDING
     )
+    is_closed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     review_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
     reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
@@ -51,9 +56,17 @@ class Claim(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
 
     user: Mapped["User"] = relationship(back_populates="claims", foreign_keys=[user_id])
+    reviewer: Mapped["User | None"] = relationship(foreign_keys=[reviewed_by])
     audit_logs: Mapped[list["AuditLog"]] = relationship(
         back_populates="claim", order_by="AuditLog.created_at"
     )
+    attachments: Mapped[list["ClaimAttachment"]] = relationship(
+        back_populates="claim", order_by="ClaimAttachment.created_at"
+    )
+
+    @property
+    def reviewed_by_email(self) -> str | None:
+        return self.reviewer.email if self.reviewer else None
 
 
 class User(Base):
@@ -91,5 +104,28 @@ class AuditLog(Base):
     )
 
     claim: Mapped["Claim"] = relationship(back_populates="audit_logs")
+    actor: Mapped["User"] = relationship(foreign_keys=[actor_id])
+
+    @property
+    def actor_email(self) -> str | None:
+        return self.actor.email if self.actor else None
+
+
+class ClaimAttachment(Base):
+    __tablename__ = "claim_attachments"
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    claim_id: Mapped[int] = mapped_column(ForeignKey("claims.id"), index=True)
+    file_key: Mapped[str] = mapped_column(String(255))
+    filename: Mapped[str] = mapped_column(String(255))
+    label: Mapped[str] = mapped_column(String(100), default="supporting", server_default="supporting")
+    content_type: Mapped[str] = mapped_column(String(100))
+    file_hash: Mapped[str] = mapped_column(String(64), index=True)
+    uploaded_by: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+
+    claim: Mapped["Claim"] = relationship(back_populates="attachments")
 
     

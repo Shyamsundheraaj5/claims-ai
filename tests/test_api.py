@@ -553,3 +553,415 @@ def test_soft_deleted_file_hash_can_be_reuploaded():
         assert res2.json()[0]["id"] != cid
     finally:
         app.dependency_overrides.pop(get_genai_client, None)
+
+
+def test_file_storage_and_access_control(tmp_path, monkeypatch):
+    from routers import claims as claims_router
+
+    monkeypatch.setattr(claims_router, "UPLOAD_DIR", tmp_path)
+    payload = _packet(
+        [{"title": "Stored Receipt", "amount": 600.0, "category": "Food", "expense_date": "2026-12-23"}],
+        document_type="receipt",
+    )
+    raw_bytes = b"\x89PNG\r\n\x1a\nstored-file-test"
+    app.dependency_overrides[claims_router.get_genai_client] = lambda: _make_fake_llm(payload)
+    try:
+        emp1_headers = _get_auth_headers()
+        emp2_headers = {
+            "Authorization": f"Bearer {client.post('/login', data={'username': 'emp2@example.com', 'password': 'password123'}).json()['access_token']}"
+        }
+        rev_headers = {
+            "Authorization": f"Bearer {client.post('/login', data={'username': 'reviewer@example.com', 'password': 'password123'}).json()['access_token']}"
+        }
+
+        res = client.post(
+            "/claims/upload",
+            files={"file": ("stored.png", raw_bytes, "image/png")},
+            headers=emp1_headers,
+        )
+        assert res.status_code == 201
+        claim = res.json()[0]
+        assert claim["file_key"] is not None
+        assert (tmp_path / claim["file_key"]).exists()
+
+        # Owner and reviewer can download
+        assert client.get(f"/claims/{claim['id']}/file", headers=emp1_headers).content == raw_bytes
+        assert client.get(f"/claims/{claim['id']}/file", headers=rev_headers).content == raw_bytes
+
+        # Another employee cannot
+        assert client.get(f"/claims/{claim['id']}/file", headers=emp2_headers).status_code == 403
+    finally:
+        app.dependency_overrides.pop(claims_router.get_genai_client, None)
+
+
+def test_reviewer_lock_admin_override_and_followup():
+    from models import User
+    from schemas import UserRole
+
+    client.post("/register", json={"email": "admin@example.com", "password": "password123"})
+    db = TestingSessionLocal()
+    try:
+        admin_user = db.query(User).filter(User.email == "admin@example.com").first()
+        admin_user.role = UserRole.ADMIN
+        db.commit()
+    finally:
+        db.close()
+
+    emp_headers = _get_auth_headers()
+    rev_headers = {
+        "Authorization": f"Bearer {client.post('/login', data={'username': 'reviewer@example.com', 'password': 'password123'}).json()['access_token']}"
+    }
+    admin_headers = {
+        "Authorization": f"Bearer {client.post('/login', data={'username': 'admin@example.com', 'password': 'password123'}).json()['access_token']}"
+    }
+
+    res = client.post(
+        "/claims",
+        json={
+            "title": "Followup Expense",
+            "amount": 1500.0,
+            "category": "Food",
+            "expense_date": "2026-12-24",
+        },
+        headers=emp_headers,
+    )
+    assert res.status_code == 201
+    cid = res.json()["id"]
+
+    # Reviewer rejects with note
+    res = client.patch(
+        f"/claims/{cid}/review",
+        json={"status": "rejected", "review_note": "Blurry receipt"},
+        headers=rev_headers,
+    )
+    assert res.status_code == 200
+    assert res.json()["reviewed_by_email"] == "reviewer@example.com"
+
+    # Reviewer cannot modify already-reviewed claim
+    res = client.patch(
+        f"/claims/{cid}/review",
+        json={"status": "approved"},
+        headers=rev_headers,
+    )
+    assert res.status_code == 409
+
+    # Owner submits follow-up -> back to pending
+    res = client.post(
+        f"/claims/{cid}/followup",
+        json={"note": "Attaching clear GST invoice details"},
+        headers=emp_headers,
+    )
+    assert res.status_code == 200
+    assert res.json()["status"] == "pending"
+
+    # Admin can approve (and even override after)
+    res = client.patch(
+        f"/claims/{cid}/review",
+        json={"status": "approved", "review_note": "Verified by admin"},
+        headers=admin_headers,
+    )
+    assert res.status_code == 200
+    assert res.json()["status"] == "approved"
+
+    audit = client.get(f"/claims/{cid}/audit", headers=admin_headers).json()
+    assert [e["action"] for e in audit] == ["created", "rejected", "followup", "approved"]
+    assert audit[-1]["actor_email"] == "admin@example.com"
+
+
+def test_admin_permanent_close_locks_claim():
+    emp_headers = _get_auth_headers()
+    rev_headers = {
+        "Authorization": f"Bearer {client.post('/login', data={'username': 'reviewer@example.com', 'password': 'password123'}).json()['access_token']}"
+    }
+    admin_headers = {
+        "Authorization": f"Bearer {client.post('/login', data={'username': 'admin@example.com', 'password': 'password123'}).json()['access_token']}"
+    }
+
+    res = client.post(
+        "/claims",
+        json={
+            "title": "Final Claim",
+            "amount": 1000.0,
+            "category": "Food",
+            "expense_date": "2026-12-25",
+        },
+        headers=emp_headers,
+    )
+    cid = res.json()["id"]
+
+    # Admin cannot close a pending claim
+    assert client.post(f"/claims/{cid}/close", headers=admin_headers).status_code == 409
+
+    # Reviewer rejects it
+    assert (
+        client.patch(
+            f"/claims/{cid}/review",
+            json={"status": "rejected", "review_note": "Policy limit exceeded"},
+            headers=rev_headers,
+        ).status_code
+        == 200
+    )
+
+    # Reviewer cannot permanently close
+    assert client.post(f"/claims/{cid}/close", headers=rev_headers).status_code == 403
+
+    # Admin permanently closes it
+    res = client.post(f"/claims/{cid}/close", headers=admin_headers)
+    assert res.status_code == 200
+    assert res.json()["is_closed"] is True
+
+    # Closed claim cannot be reviewed, appealed, or deleted (even by admin)
+    assert (
+        client.patch(
+            f"/claims/{cid}/review",
+            json={"status": "approved"},
+            headers=admin_headers,
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            f"/claims/{cid}/followup",
+            json={"note": "Please reconsider"},
+            headers=emp_headers,
+        ).status_code
+        == 409
+    )
+    assert client.delete(f"/claims/{cid}", headers=admin_headers).status_code == 409
+
+    audit = client.get(f"/claims/{cid}/audit", headers=admin_headers).json()
+    assert [e["action"] for e in audit] == ["created", "rejected", "closed"]
+
+
+def test_multiple_attachments_and_closed_block(tmp_path, monkeypatch):
+    from routers import claims as claims_router
+
+    monkeypatch.setattr(claims_router, "UPLOAD_DIR", tmp_path)
+    emp1_headers = _get_auth_headers()
+    emp2_headers = {
+        "Authorization": f"Bearer {client.post('/login', data={'username': 'emp2@example.com', 'password': 'password123'}).json()['access_token']}"
+    }
+    rev_headers = {
+        "Authorization": f"Bearer {client.post('/login', data={'username': 'reviewer@example.com', 'password': 'password123'}).json()['access_token']}"
+    }
+    admin_headers = {
+        "Authorization": f"Bearer {client.post('/login', data={'username': 'admin@example.com', 'password': 'password123'}).json()['access_token']}"
+    }
+
+    res = client.post(
+        "/claims",
+        json={
+            "title": "Attach Test",
+            "amount": 1200.0,
+            "category": "Travel",
+            "expense_date": "2026-12-25",
+        },
+        headers=emp1_headers,
+    )
+    cid = res.json()["id"]
+
+    # Emp2 cannot attach to emp1's claim
+    assert (
+        client.post(
+            f"/claims/{cid}/attachments",
+            files={"file": ("extra.png", b"\x89PNG\r\n\x1a\nextra", "image/png")},
+            headers=emp2_headers,
+        ).status_code
+        == 403
+    )
+
+    # Owner attaches a PDF/PNG
+    res = client.post(
+        f"/claims/{cid}/attachments",
+        files={"file": ("invoice.png", b"\x89PNG\r\n\x1a\ninvoice-1", "image/png")},
+        headers=emp1_headers,
+    )
+    assert res.status_code == 201
+    att_id = res.json()["id"]
+
+    # Owner attaches a second file
+    res2 = client.post(
+        f"/claims/{cid}/attachments",
+        files={"file": ("receipt2.png", b"\x89PNG\r\n\x1a\nreceipt-2", "image/png")},
+        headers=emp1_headers,
+    )
+    assert res2.status_code == 201
+    assert len(client.get(f"/claims/{cid}", headers=emp1_headers).json()["attachments"]) == 2
+
+    # Reviewer can view attachment; emp2 cannot
+    assert (
+        client.get(f"/claims/{cid}/attachments/{att_id}/file", headers=rev_headers).content
+        == b"\x89PNG\r\n\x1a\ninvoice-1"
+    )
+    assert (
+        client.get(f"/claims/{cid}/attachments/{att_id}/file", headers=emp2_headers).status_code
+        == 403
+    )
+
+    # Close claim -> attaching another file is blocked (409)
+    client.patch(
+        f"/claims/{cid}/review",
+        json={"status": "approved"},
+        headers=rev_headers,
+    )
+    client.post(f"/claims/{cid}/close", headers=admin_headers)
+    assert (
+        client.post(
+            f"/claims/{cid}/attachments",
+            files={"file": ("late.png", b"\x89PNG\r\n\x1a\nlate-file", "image/png")},
+            headers=emp1_headers,
+        ).status_code
+        == 409
+    )
+
+
+def test_verify_claim_detects_mismatches(tmp_path, monkeypatch):
+    from routers import claims as claims_router
+
+    monkeypatch.setattr(claims_router, "UPLOAD_DIR", tmp_path)
+    emp_headers = _get_auth_headers()
+
+    # User submits INR 10,000 claim on 2026-11-10
+    res = client.post(
+        "/claims",
+        json={
+            "title": "Flight Claim",
+            "claim_number": "WRONG-REF-99",
+            "amount": 10000.0,
+            "currency": "INR",
+            "category": "Travel",
+            "expense_date": "2026-11-10",
+        },
+        headers=emp_headers,
+    )
+    cid = res.json()["id"]
+
+    # Attach proof
+    client.post(
+        f"/claims/{cid}/attachments",
+        files={"file": ("proof.png", b"\x89PNG\r\n\x1a\nverify-proof", "image/png")},
+        headers=emp_headers,
+    )
+
+    # AI extracts INR 7,318 on 2026-11-08 with GOFLDNTAOI959408837
+    proof_json = json.dumps({
+        "title": "IndiGo Flight",
+        "claim_number": "GOFLDNTAOI959408837",
+        "amount": 7318.0,
+        "currency": "INR",
+        "category": "Travel",
+        "expense_date": "2026-11-08",
+    })
+    app.dependency_overrides[claims_router.get_genai_client] = lambda: _make_fake_llm(proof_json)
+    try:
+        res = client.post(f"/claims/{cid}/verify", headers=emp_headers)
+        assert res.status_code == 200
+        warnings = res.json()["review_warnings"]
+        assert any("Amount mismatch" in w for w in warnings)
+        assert any("Date mismatch" in w for w in warnings)
+        assert any("Reference mismatch" in w for w in warnings)
+
+        audit = client.get(f"/claims/{cid}/audit", headers=emp_headers).json()
+        assert audit[-1]["action"] == "verified"
+    finally:
+        app.dependency_overrides.pop(claims_router.get_genai_client, None)
+
+
+def test_request_info_fulfill_and_ai_verification_status(tmp_path, monkeypatch):
+    from routers import claims as claims_router
+
+    monkeypatch.setattr(claims_router, "UPLOAD_DIR", tmp_path)
+    emp_headers = _get_auth_headers()
+    rev_headers = {
+        "Authorization": f"Bearer {client.post('/login', data={'username': 'reviewer@example.com', 'password': 'password123'}).json()['access_token']}"
+    }
+
+    res = client.post(
+        "/claims",
+        json={
+            "title": "Business Flight",
+            "claim_number": "REQ-INFO-001",
+            "amount": 7318.0,
+            "currency": "INR",
+            "category": "Travel",
+            "expense_date": "2026-11-08",
+        },
+        headers=emp_headers,
+    )
+    cid = res.json()["id"]
+    assert res.json()["last_verified_status"] is None
+
+    # Employee cannot request info
+    assert (
+        client.post(
+            f"/claims/{cid}/request-info",
+            json={"label": "Boarding Pass", "kind": "file"},
+            headers=emp_headers,
+        ).status_code
+        == 403
+    )
+
+    # Reviewer requests a file proof and a text field
+    r1 = client.post(
+        f"/claims/{cid}/request-info",
+        json={"label": "Boarding Pass", "kind": "file"},
+        headers=rev_headers,
+    )
+    r2 = client.post(
+        f"/claims/{cid}/request-info",
+        json={"label": "GST Number", "kind": "text"},
+        headers=rev_headers,
+    )
+    assert r1.status_code == 200 and r2.status_code == 200
+    assert len(r2.json()["requested_items"]) == 2
+
+    # Claimer uploads initial proof and verifies -> last_verified_status = "verified"
+    client.post(
+        f"/claims/{cid}/attachments",
+        files={"file": ("ticket.png", b"\x89PNG\r\n\x1a\nticket", "image/png")},
+        data={"label": "main"},
+        headers=emp_headers,
+    )
+    proof_json = json.dumps({
+        "title": "Business Flight",
+        "claim_number": "REQ-INFO-001",
+        "amount": 7318.0,
+        "currency": "INR",
+        "category": "Travel",
+        "expense_date": "2026-11-08",
+    })
+    app.dependency_overrides[claims_router.get_genai_client] = lambda: _make_fake_llm(proof_json)
+    try:
+        v = client.post(f"/claims/{cid}/verify", headers=emp_headers)
+        assert v.status_code == 200
+        assert v.json()["last_verified_status"] == "verified"
+        assert v.json()["last_verified_at"] is not None
+
+        # Claimer fulfills text request -> marks fulfilled & AI status becomes "stale"
+        p = client.patch(
+            f"/claims/{cid}",
+            json={"details": {"GST Number": "24AAAAA0000A1Z5"}},
+            headers=emp_headers,
+        )
+        assert p.status_code == 200
+        assert p.json()["last_verified_status"] == "stale"
+        gst_req = next(i for i in p.json()["requested_items"] if i["label"] == "GST Number")
+        assert gst_req["fulfilled"] is True
+
+        # Claimer fulfills file request -> marks fulfilled
+        a = client.post(
+            f"/claims/{cid}/attachments",
+            files={"file": ("boarding.png", b"\x89PNG\r\n\x1a\nboarding", "image/png")},
+            data={"label": "Boarding Pass"},
+            headers=emp_headers,
+        )
+        assert a.status_code == 201
+        claim_after = client.get(f"/claims/{cid}", headers=emp_headers).json()
+        bp_req = next(i for i in claim_after["requested_items"] if i["label"] == "Boarding Pass")
+        assert bp_req["fulfilled"] is True
+
+        # Re-verify -> back to "verified"
+        v2 = client.post(f"/claims/{cid}/verify", headers=emp_headers)
+        assert v2.json()["last_verified_status"] == "verified"
+    finally:
+        app.dependency_overrides.pop(claims_router.get_genai_client, None)
