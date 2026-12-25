@@ -5,14 +5,96 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Claims AI</title>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; color: #1f2937; }
-    .card { border: 1px solid #e5e7eb; border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.25rem; }
-    input, button { padding: 0.5rem 0.75rem; margin: 0.25rem 0.25rem 0.25rem 0; border-radius: 6px; border: 1px solid #d1d5db; }
-    button { background: #2563eb; color: white; border: none; cursor: pointer; }
+    * { box-sizing: border-box; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 820px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+      color: #111827;
+      background: #f9fafb;
+    }
+    h1 { margin-bottom: 0.25rem; }
+    #msg { font-weight: 500; min-height: 1.25rem; margin: 0.25rem 0 1rem; font-size: 0.92rem; }
+    .card {
+      background: #fff;
+      border: 1px solid #e5e7eb;
+      border-radius: 10px;
+      padding: 1rem 1.25rem;
+      margin-bottom: 1rem;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+    }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+    input, button {
+      padding: 0.5rem 0.75rem;
+      border-radius: 6px;
+      border: 1px solid #d1d5db;
+      font-size: 0.9rem;
+    }
+    button { background: #2563eb; color: #fff; border: none; cursor: pointer; font-weight: 500; }
+    button:hover { opacity: 0.92; }
     button.danger { background: #dc2626; }
-    .claim { display: flex; justify-content: space-between; align-items: center; padding: 0.5rem 0; border-bottom: 1px solid #f3f4f6; }
+    button.sm { padding: 0.35rem 0.65rem; font-size: 0.8rem; }
     .hidden { display: none; }
-    #msg { color: #059669; font-weight: 500; min-height: 1.25rem; }
+
+    /* Claim card layout */
+    .claim-card {
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+      padding: 0.9rem 1rem;
+      margin-bottom: 0.85rem;
+      background: #fff;
+    }
+    .claim-card:last-child { margin-bottom: 0; }
+    .claim-title { font-weight: 600; font-size: 1rem; }
+    .claim-sub { color: #6b7280; font-size: 0.82rem; margin-top: 0.15rem; }
+    .badge {
+      display: inline-block;
+      padding: 0.15rem 0.5rem;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.02em;
+    }
+    .badge-id { background: #f3f4f6; color: #374151; font-family: ui-monospace, monospace; text-transform: none; }
+    .badge-pending { background: #fef3c7; color: #92400e; }
+    .badge-approved { background: #d1fae5; color: #065f46; }
+    .badge-rejected { background: #fee2e2; color: #991b1b; }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 0.6rem;
+      margin-top: 0.75rem;
+      padding: 0.65rem;
+      background: #f9fafb;
+      border-radius: 6px;
+    }
+    .metric-label { font-size: 0.72rem; color: #6b7280; text-transform: uppercase; }
+    .metric-value { font-size: 0.98rem; font-weight: 600; margin-top: 0.1rem; }
+
+    .section-label { font-size: 0.72rem; font-weight: 600; color: #6b7280; text-transform: uppercase; margin: 0.75rem 0 0.35rem; }
+    .chips { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+    .chip {
+      font-size: 0.78rem;
+      padding: 0.2rem 0.5rem;
+      border-radius: 5px;
+      background: #eff6ff;
+      color: #1e40af;
+      border: 1px solid #dbeafe;
+    }
+    .chip-missing { background: #fef3c7; color: #92400e; border-color: #fde68a; }
+    .warning-box {
+      margin-top: 0.65rem;
+      padding: 0.5rem 0.7rem;
+      border-radius: 6px;
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      color: #991b1b;
+      font-size: 0.82rem;
+    }
+    .warning-box div + div { margin-top: 0.25rem; }
   </style>
 </head>
 <body>
@@ -20,30 +102,43 @@
   <p id="msg"></p>
 
   <div id="auth-section" class="card">
-    <h3>Login / Register</h3>
-    <input id="email" type="email" placeholder="Email" />
-    <input id="password" type="password" placeholder="Password (min 6 chars)" />
-    <button onclick="login()">Login</button>
-    <button onclick="register()">Register</button>
+    <h3 style="margin-top:0;">Login / Register</h3>
+    <div class="row" style="justify-content:flex-start;">
+      <input id="email" type="email" placeholder="Email" />
+      <input id="password" type="password" placeholder="Password (min 6 chars)" />
+      <button onclick="login()">Login</button>
+      <button onclick="register()">Register</button>
+    </div>
   </div>
 
   <div id="app-section" class="hidden">
     <div class="card">
-      <div style="display:flex; justify-content:space-between; align-items:center;">
-        <h3>Upload Receipt (PDF / PNG / JPEG)</h3>
-        <button class="danger" onclick="logout()">Logout</button>
+      <div class="row">
+        <h3 style="margin:0;">Upload Receipt / Claim Packet (PDF, PNG, JPEG)</h3>
+        <button class="danger sm" onclick="logout()">Logout</button>
       </div>
-      <input id="file" type="file" accept=".pdf,.png,.jpg,.jpeg" />
-      <button onclick="uploadReceipt()">Extract &amp; Save</button>
+      <div class="row" style="justify-content:flex-start; margin-top:0.75rem;">
+        <input id="file" type="file" accept=".pdf,.png,.jpg,.jpeg" />
+        <button onclick="uploadReceipt()">Extract &amp; Save</button>
+      </div>
     </div>
 
     <div class="card">
-      <h3>Your Claims</h3>
+      <h3 style="margin-top:0;">Your Claims</h3>
       <div id="claims-list"></div>
     </div>
   </div>
 
   <script>
+    const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (ch) => (
+      { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]
+    ));
+
+    const fmtMoney = (currency, val) =>
+      val == null ? "—" : `${esc(currency)} ${Number(val).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+
+    const fmtLabel = (s) => esc(String(s).replace(/_/g, " "));
+
     const msg = (text, isErr = false) => {
       const el = document.getElementById("msg");
       el.style.color = isErr ? "#dc2626" : "#059669";
@@ -68,7 +163,13 @@
         body: JSON.stringify({ email, password }),
       });
       const data = await res.json();
-      msg(res.ok ? "Registered! Now click Login." : data.detail, !res.ok);
+      if (!res.ok) {
+        const errMsg = typeof data.detail === "string"
+          ? data.detail
+          : data.detail?.message || "Registration failed";
+        return msg(errMsg, true);
+      }
+      msg("Registered! Now click Login.");
     }
 
     async function login() {
@@ -77,14 +178,9 @@
       const body = new URLSearchParams({ username: email, password });
       const res = await fetch("/login", { method: "POST", body });
       const data = await res.json();
-      if (!res.ok) {
-        const errMsg = typeof data.detail === "string"
-          ? data.detail
-          : data.detail?.message || "Upload failed";
-        return msg(errMsg, true);
-      }
+      if (!res.ok) return msg(data.detail, true);
       localStorage.setItem("token", data.access_token);
-      msg("Logged in!");
+      msg("Logged in.");
       updateUI();
     }
 
@@ -113,7 +209,70 @@
         return msg(errMsg, true);
       }
       msg(`Saved: ${data.title} (${data.currency} ${data.amount})`);
+      document.getElementById("file").value = "";
       loadClaims();
+    }
+
+    function renderClaim(c) {
+      const statusCls = `badge-${esc(c.status)}`;
+      const timeline = c.timeline?.length
+        ? `<div class="section-label">Timeline</div>
+           <div class="chips">
+             ${c.timeline.map(t => `<span class="chip">${fmtLabel(t.event)}: <strong>${esc(t.event_date)}</strong></span>`).join("")}
+           </div>`
+        : "";
+
+      const missing = c.missing_fields?.length
+        ? `<div class="section-label">Missing Fields</div>
+           <div class="chips">
+             ${c.missing_fields.map(f => `<span class="chip chip-missing">${fmtLabel(f)}</span>`).join("")}
+           </div>`
+        : "";
+
+      const warnings = c.review_warnings?.length
+        ? `<div class="warning-box">
+             ${c.review_warnings.map(w => `<div><strong>Warning:</strong> ${esc(w)}</div>`).join("")}
+           </div>`
+        : "";
+
+      return `
+        <div class="claim-card">
+          <div class="row">
+            <div>
+              <span class="claim-title">${esc(c.title)}</span>
+              ${c.claim_number ? `<span class="badge badge-id">${esc(c.claim_number)}</span>` : ""}
+              <span class="badge ${statusCls}">${esc(c.status)}</span>
+              <div class="claim-sub">${esc(c.category)} &middot; Expense date: ${esc(c.expense_date)}</div>
+            </div>
+            <button class="danger sm" onclick="deleteClaim(${Number(c.id)})">Delete</button>
+          </div>
+
+          <div class="metrics">
+            <div>
+              <div class="metric-label">Total Claimed</div>
+              <div class="metric-value">${fmtMoney(c.currency, c.amount)}</div>
+            </div>
+            <div>
+              <div class="metric-label">Repair / Invoice</div>
+              <div class="metric-value">${fmtMoney(c.currency, c.estimated_repair_cost)}</div>
+            </div>
+            <div>
+              <div class="metric-label">Indicative Net</div>
+              <div class="metric-value">${fmtMoney(c.currency, c.indicative_net_amount)}</div>
+            </div>
+            <div>
+              <div class="metric-label">Incident / Submitted</div>
+              <div class="metric-value" style="font-size:0.84rem; font-weight:500;">
+                ${esc(c.incident_date ?? "—")} / ${esc(c.submission_date ?? "—")}
+              </div>
+            </div>
+          </div>
+
+          ${timeline}
+          ${missing}
+          ${warnings}
+        </div>
+      `;
     }
 
     async function loadClaims() {
@@ -123,12 +282,8 @@
       if (res.status === 401) return logout();
       const claims = await res.json();
       document.getElementById("claims-list").innerHTML = claims.length
-        ? claims.map(c => `
-            <div class="claim">
-              <span><strong>${c.title}</strong>${c.claim_number ? ` [${c.claim_number}]` : ""} — ${c.currency} ${c.amount} (${c.category}, ${c.expense_date}) [${c.status}]${c.estimated_repair_cost ? ` | Repair: ${c.currency} ${c.estimated_repair_cost}` : ""}${c.indicative_net_amount ? ` | Net: ${c.currency} ${c.indicative_net_amount}` : ""}${c.incident_date ? ` | Incident: ${c.incident_date}` : ""}${c.submission_date ? ` | Submitted: ${c.submission_date}` : ""}${c.declaration_date ? ` | Declared: ${c.declaration_date}` : ""}${c.timeline?.length ? ` | Timeline: ${c.timeline.map(t => `${t.event}=${t.event_date}`).join(", ")}` : ""}${c.missing_fields?.length ? ` | Missing: ${c.missing_fields.join(", ")}` : ""}${c.review_warnings?.length ? ` | Warning: ${c.review_warnings.join(" ; ")}` : ""}</span>
-              <button class="danger" onclick="deleteClaim(${c.id})">Delete</button>
-            </div>`).join("")
-        : "<p>No claims yet.</p>";
+        ? claims.map(renderClaim).join("")
+        : "<p style='color:#6b7280; margin:0;'>No claims yet.</p>";
     }
 
     async function deleteClaim(id) {
