@@ -1,6 +1,7 @@
 from datetime import date, datetime
 from enum import Enum
-from pydantic import BaseModel, Field, ConfigDict, EmailStr
+from typing import Literal
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, field_validator
 
 
 class ClaimStatus(str, Enum):
@@ -9,19 +10,151 @@ class ClaimStatus(str, Enum):
     REJECTED = "rejected"
 
 
+class LineItem(BaseModel):
+    description: str = Field(..., min_length=1, max_length=200)
+    amount: float = Field(..., description="Line item amount (negative for credits/refunds)")
+    source: Literal["invoice", "ancillary", "credit_note"] = Field(
+        default="invoice",
+        description=(
+            "'invoice' for primary workshop/repair invoice lines, "
+            "'ancillary' for separate receipts like towing or parking, "
+            "'credit_note' for refunds/discounts/credit notes."
+        ),
+    )
+
+
 # 1. What the user sends in POST /claims
 class ClaimCreate(BaseModel):
     title: str = Field(..., min_length=3, max_length=100, examples=["Team Lunch"])
-    amount: float = Field(..., gt=0, examples=[450.50])
+    claim_number: str | None = Field(
+        default=None,
+        max_length=100,
+        description="Claim reference number if present on the document (e.g., MTR/26/0917/00482)",
+        examples=["MTR/26/0917/00482"],
+    )
+    amount: float = Field(
+        ...,
+        gt=0,
+        le=10_000_000,
+        description="Total amount claimed (not estimated repair cost or indicative net amount)",
+        examples=[40000.0],
+    )
+    estimated_repair_cost: float | None = Field(
+        default=None,
+        gt=0,
+        le=10_000_000,
+        description=(
+            "Final repair invoice total if present; otherwise the estimated repair cost. "
+            "If both an initial estimate and a final invoice exist, always prefer the final invoice total."
+        ),
+        examples=[44840.0],
+    )
+    indicative_net_amount: float | None = Field(
+        default=None,
+        gt=0,
+        le=10_000_000,
+        description="Indicative net amount if listed separately on the document",
+        examples=[38000.0],
+    )
+    currency: str = Field(default="INR", pattern=r"^[A-Z]{3}$", examples=["INR"])
     category: str = Field(..., examples=["Food", "Travel", "Medical"])
-    expense_date: date = Field(..., examples=["2026-12-24"])
+    expense_date: date = Field(
+        ...,
+        description=(
+            "Date the incident or expense occurred. Do not use the claim submission date, "
+            "declaration date, document generation date, or processing date."
+        ),
+        examples=["2026-12-12"],
+    )
+    incident_date: date | None = Field(
+        default=None,
+        description="Date of the incident if listed separately from expense_date or submission_date",
+        examples=["2026-12-12"],
+    )
+    submission_date: date | None = Field(
+        default=None,
+        description="Date the claim was submitted or filed if listed separately",
+        examples=["2026-12-18"],
+    )
+    declaration_date: date | None = Field(
+        default=None,
+        description="Date in the claimant declaration section if listed separately",
+        examples=["2026-12-18"],
+    )
+    driving_licence_number: str | None = Field(
+        default=None,
+        max_length=50,
+        description=(
+            "Driving licence number only. Return null if marked NOT PROVIDED, N/A, or absent. "
+            "Do not copy the vehicle registration number."
+        ),
+    )
+    police_report_reference: str | None = Field(
+        default=None,
+        max_length=100,
+        description=(
+            "Official FIR/police report reference number only. Return null if not provided "
+            "or if the document states no police report was made."
+        ),
+    )
+    signature_present: bool | None = Field(
+        default=None,
+        description=(
+            "True only if an actual claimant signature is present. Return false or null for "
+            "blank signature lines or placeholder text such as '[SYNTHETIC SIGNATURE PLACEHOLDER]'."
+        ),
+    )
+
+    @field_validator("driving_licence_number", "police_report_reference", mode="before")
+    @classmethod
+    def normalize_placeholders(cls, v: object) -> object:
+        if isinstance(v, str):
+            cleaned = v.strip()
+            lowered = cleaned.lower()
+            if not cleaned or lowered in {"not provided", "n/a", "na", "none", "null", "unknown"}:
+                return None
+            if "no police report" in lowered or "not provided" in lowered:
+                return None
+        return v
+
+
+# 1b. Extended schema used only for AI document extraction
+class ClaimExtract(ClaimCreate):
+    subtotal: float | None = Field(
+        default=None,
+        description="Printed pre-tax subtotal on the invoice if listed separately",
+    )
+    tax_amount: float | None = Field(
+        default=None,
+        description="Printed GST/tax amount on the invoice if listed separately",
+    )
+    line_items: list[LineItem] = Field(
+        default_factory=list,
+        description=(
+            "Individual line items across all pages, including embedded or rotated ancillary receipts "
+            "(such as towing, parking, or credit notes)."
+        ),
+    )
 
 
 # 2. What the API returns in GET /claims and POST /claims
 class ClaimResponse(ClaimCreate):
     id: int
     status: ClaimStatus = ClaimStatus.PENDING
+    review_warnings: list[str] = Field(default_factory=list)
     created_at: datetime
+
+    @computed_field
+    @property
+    def missing_fields(self) -> list[str]:
+        missing: list[str] = []
+        if self.driving_licence_number is None:
+            missing.append("driving_licence_number")
+        if self.police_report_reference is None:
+            missing.append("police_report_reference")
+        if not self.signature_present:
+            missing.append("signature")
+        return missing
 
     # This lets Pydantic read directly from SQLAlchemy models later in Stage 2!
     model_config = ConfigDict(from_attributes=True)

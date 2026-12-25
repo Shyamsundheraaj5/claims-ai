@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Claims AI</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; color: #1f2937; }
+    .card { border: 1px solid #e5e7eb; border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.25rem; }
+    input, button { padding: 0.5rem 0.75rem; margin: 0.25rem 0.25rem 0.25rem 0; border-radius: 6px; border: 1px solid #d1d5db; }
+    button { background: #2563eb; color: white; border: none; cursor: pointer; }
+    button.danger { background: #dc2626; }
+    .claim { display: flex; justify-content: space-between; align-items: center; padding: 0.5rem 0; border-bottom: 1px solid #f3f4f6; }
+    .hidden { display: none; }
+    #msg { color: #059669; font-weight: 500; min-height: 1.25rem; }
+  </style>
+</head>
+<body>
+  <h1>Claims AI</h1>
+  <p id="msg"></p>
+
+  <div id="auth-section" class="card">
+    <h3>Login / Register</h3>
+    <input id="email" type="email" placeholder="Email" />
+    <input id="password" type="password" placeholder="Password (min 6 chars)" />
+    <button onclick="login()">Login</button>
+    <button onclick="register()">Register</button>
+  </div>
+
+  <div id="app-section" class="hidden">
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h3>Upload Receipt (PDF / PNG / JPEG)</h3>
+        <button class="danger" onclick="logout()">Logout</button>
+      </div>
+      <input id="file" type="file" accept=".pdf,.png,.jpg,.jpeg" />
+      <button onclick="uploadReceipt()">Extract &amp; Save</button>
+    </div>
+
+    <div class="card">
+      <h3>Your Claims</h3>
+      <div id="claims-list"></div>
+    </div>
+  </div>
+
+  <script>
+    const msg = (text, isErr = false) => {
+      const el = document.getElementById("msg");
+      el.style.color = isErr ? "#dc2626" : "#059669";
+      el.textContent = text;
+    };
+
+    const getToken = () => localStorage.getItem("token");
+
+    function updateUI() {
+      const loggedIn = !!getToken();
+      document.getElementById("auth-section").classList.toggle("hidden", loggedIn);
+      document.getElementById("app-section").classList.toggle("hidden", !loggedIn);
+      if (loggedIn) loadClaims();
+    }
+
+    async function register() {
+      const email = document.getElementById("email").value;
+      const password = document.getElementById("password").value;
+      const res = await fetch("/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      const data = await res.json();
+      msg(res.ok ? "Registered! Now click Login." : data.detail, !res.ok);
+    }
+
+    async function login() {
+      const email = document.getElementById("email").value;
+      const password = document.getElementById("password").value;
+      const body = new URLSearchParams({ username: email, password });
+      const res = await fetch("/login", { method: "POST", body });
+      const data = await res.json();
+      if (!res.ok) {
+        const errMsg = typeof data.detail === "string"
+          ? data.detail
+          : data.detail?.message || "Upload failed";
+        return msg(errMsg, true);
+      }
+      localStorage.setItem("token", data.access_token);
+      msg("Logged in!");
+      updateUI();
+    }
+
+    function logout() {
+      localStorage.removeItem("token");
+      msg("Logged out.");
+      updateUI();
+    }
+
+    async function uploadReceipt() {
+      const file = document.getElementById("file").files[0];
+      if (!file) return msg("Pick a file first.", true);
+      const form = new FormData();
+      form.append("file", file);
+      msg("Extracting with Gemini...");
+      const res = await fetch("/claims/upload", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${getToken()}` },
+        body: form,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        const errMsg = typeof data.detail === "string"
+          ? data.detail
+          : data.detail?.message || "Upload failed";
+        return msg(errMsg, true);
+      }
+      msg(`Saved: ${data.title} (${data.currency} ${data.amount})`);
+      loadClaims();
+    }
+
+    async function loadClaims() {
+      const res = await fetch("/claims", {
+        headers: { Authorization: `Bearer ${getToken()}` },
+      });
+      if (res.status === 401) return logout();
+      const claims = await res.json();
+      document.getElementById("claims-list").innerHTML = claims.length
+        ? claims.map(c => `
+            <div class="claim">
+              <span><strong>${c.title}</strong>${c.claim_number ? ` [${c.claim_number}]` : ""} — ${c.currency} ${c.amount} (${c.category}, ${c.expense_date}) [${c.status}]${c.estimated_repair_cost ? ` | Repair: ${c.currency} ${c.estimated_repair_cost}` : ""}${c.indicative_net_amount ? ` | Net: ${c.currency} ${c.indicative_net_amount}` : ""}${c.incident_date ? ` | Incident: ${c.incident_date}` : ""}${c.submission_date ? ` | Submitted: ${c.submission_date}` : ""}${c.declaration_date ? ` | Declared: ${c.declaration_date}` : ""}${c.missing_fields?.length ? ` | Missing: ${c.missing_fields.join(", ")}` : ""}${c.review_warnings?.length ? ` | Warning: ${c.review_warnings.join(" ; ")}` : ""}</span>
+              <button class="danger" onclick="deleteClaim(${c.id})">Delete</button>
+            </div>`).join("")
+        : "<p>No claims yet.</p>";
+    }
+
+    async function deleteClaim(id) {
+      await fetch(`/claims/${id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${getToken()}` },
+      });
+      loadClaims();
+    }
+
+    updateUI();
+  </script>
+</body>
+</html>

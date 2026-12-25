@@ -110,3 +110,166 @@ def test_upload_claim_receipt():
         assert data["amount"] == 4500.0
     finally:
         app.dependency_overrides.pop(get_genai_client, None)
+
+
+def _make_fake_llm(text: str | None):
+    from types import SimpleNamespace
+
+    class _Models:
+        async def generate_content(self, **kwargs):
+            return SimpleNamespace(text=text)
+
+    return SimpleNamespace(aio=SimpleNamespace(models=_Models()))
+
+
+def _get_auth_headers():
+    res = client.post(
+        "/login",
+        data={"username": "pytest@example.com", "password": "password123"},
+    )
+    return {"Authorization": f"Bearer {res.json()['access_token']}"}
+
+
+def test_duplicate_upload_returns_409():
+    from routers.claims import get_genai_client
+
+    app.dependency_overrides[get_genai_client] = lambda: FakeLLM()
+    try:
+        headers = _get_auth_headers()
+        res = client.post(
+            "/claims/upload",
+            files={"file": ("receipt.png", b"\x89PNG\r\n\x1a\nfake-png-bytes", "image/png")},
+            headers=headers,
+        )
+        assert res.status_code == 409
+        assert "Duplicate document" in res.json()["detail"]
+    finally:
+        app.dependency_overrides.pop(get_genai_client, None)
+
+
+def test_missing_amount_returns_422():
+    from routers.claims import get_genai_client
+
+    payload = '{"title": "Broken Lamp", "currency": "INR", "category": "Repair", "expense_date": "2026-12-12"}'
+    app.dependency_overrides[get_genai_client] = lambda: _make_fake_llm(payload)
+    try:
+        headers = _get_auth_headers()
+        res = client.post(
+            "/claims/upload",
+            files={"file": ("missing-amt.png", b"\x89PNG\r\n\x1a\nmissing-amount", "image/png")},
+            headers=headers,
+        )
+        assert res.status_code == 422
+        assert res.json()["detail"]["message"] == "Claim amount missing. Please provide the amount manually."
+    finally:
+        app.dependency_overrides.pop(get_genai_client, None)
+
+
+def test_empty_llm_response_returns_502():
+    from routers.claims import get_genai_client
+
+    app.dependency_overrides[get_genai_client] = lambda: _make_fake_llm("")
+    try:
+        headers = _get_auth_headers()
+        res = client.post(
+            "/claims/upload",
+            files={"file": ("empty.png", b"\x89PNG\r\n\x1a\nempty-response", "image/png")},
+            headers=headers,
+        )
+        assert res.status_code == 502
+    finally:
+        app.dependency_overrides.pop(get_genai_client, None)
+
+
+def test_multi_amount_and_dates_extraction():
+    from routers.claims import get_genai_client
+
+    payload = (
+        '{"title": "Vehicle Repair", "amount": 40000.0, '
+        '"estimated_repair_cost": 38500.0, "indicative_net_amount": 38000.0, '
+        '"currency": "INR", "category": "Repair", '
+        '"expense_date": "2026-12-12", "incident_date": "2026-12-12", "submission_date": "2026-12-18"}'
+    )
+    app.dependency_overrides[get_genai_client] = lambda: _make_fake_llm(payload)
+    try:
+        headers = _get_auth_headers()
+        res = client.post(
+            "/claims/upload",
+            files={"file": ("repair.png", b"\x89PNG\r\n\x1a\nrepair-claim-bytes", "image/png")},
+            headers=headers,
+        )
+        assert res.status_code == 201
+        data = res.json()
+        assert data["amount"] == 40000.0
+        assert data["estimated_repair_cost"] == 38500.0
+        assert data["indicative_net_amount"] == 38000.0
+        assert data["incident_date"] == "2026-12-12"
+        assert data["submission_date"] == "2026-12-18"
+    finally:
+        app.dependency_overrides.pop(get_genai_client, None)
+
+
+def test_placeholder_fields_normalize_to_null_and_flag_missing():
+    from routers.claims import get_genai_client
+
+    payload = (
+        '{"title": "Auto Repair Claim", "claim_number": "MTR/26/0917/00482", '
+        '"amount": 49090.0, "estimated_repair_cost": 44840.0, "indicative_net_amount": 34400.0, '
+        '"currency": "INR", "category": "Auto Insurance Claim", '
+        '"expense_date": "2026-11-07", "incident_date": "2026-11-07", '
+        '"submission_date": "2026-11-19", "declaration_date": "2026-11-20", '
+        '"driving_licence_number": "NOT PROVIDED", '
+        '"police_report_reference": "Not provided; claimant states no police report was made.", '
+        '"signature_present": false}'
+    )
+    app.dependency_overrides[get_genai_client] = lambda: _make_fake_llm(payload)
+    try:
+        headers = _get_auth_headers()
+        res = client.post(
+            "/claims/upload",
+            files={"file": ("placeholders.png", b"\x89PNG\r\n\x1a\nplaceholder-test", "image/png")},
+            headers=headers,
+        )
+        assert res.status_code == 201
+        data = res.json()
+        assert data["claim_number"] == "MTR/26/0917/00482"
+        assert data["driving_licence_number"] is None
+        assert data["police_report_reference"] is None
+        assert data["signature_present"] is False
+        assert data["missing_fields"] == [
+            "driving_licence_number",
+            "police_report_reference",
+            "signature",
+        ]
+    finally:
+        app.dependency_overrides.pop(get_genai_client, None)
+
+
+def test_math_mismatch_flags_review_warning():
+    from routers.claims import get_genai_client
+
+    payload = (
+        '{"title": "Workshop Invoice", "claim_number": "MTR/26/1225/00894", '
+        '"amount": 51330.0, "subtotal": 43500.0, "tax_amount": 7830.0, '
+        '"currency": "INR", "category": "Auto Insurance Claim", '
+        '"expense_date": "2026-12-12", '
+        '"line_items": ['
+        '{"description": "Bumper Replacement", "amount": 25000.0}, '
+        '{"description": "Painting", "amount": 17000.0}'
+        ']}'
+    )
+    app.dependency_overrides[get_genai_client] = lambda: _make_fake_llm(payload)
+    try:
+        headers = _get_auth_headers()
+        res = client.post(
+            "/claims/upload",
+            files={"file": ("mismatch.png", b"\x89PNG\r\n\x1a\nmath-mismatch", "image/png")},
+            headers=headers,
+        )
+        assert res.status_code == 201
+        data = res.json()
+        assert len(data["review_warnings"]) == 1
+        assert "42000.0" in data["review_warnings"][0]
+        assert "43500.0" in data["review_warnings"][0]
+    finally:
+        app.dependency_overrides.pop(get_genai_client, None)

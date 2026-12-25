@@ -1,5 +1,5 @@
 from datetime import date, datetime, timezone
-from sqlalchemy import String, Float, Date, DateTime, Enum as SAEnum, ForeignKey
+from sqlalchemy import Date, DateTime, Enum as SAEnum, Float, ForeignKey, JSON, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from database import Base
 from schemas import ClaimStatus
@@ -10,9 +10,25 @@ class Claim(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
     title: Mapped[str] = mapped_column(String(100))
+    claim_number: Mapped[str | None] = mapped_column(
+        String(100), unique=True, index=True, nullable=True
+    )
     amount: Mapped[float] = mapped_column(Float)
+    estimated_repair_cost: Mapped[float | None] = mapped_column(Float, nullable=True)
+    indicative_net_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    currency: Mapped[str] = mapped_column(String(3), default="INR")
     category: Mapped[str] = mapped_column(String(50))
     expense_date: Mapped[date] = mapped_column(Date)
+    incident_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    submission_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    declaration_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    driving_licence_number: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    police_report_reference: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    signature_present: Mapped[bool | None] = mapped_column(nullable=True)
+    review_warnings: Mapped[list[str]] = mapped_column(JSON, default=list)
+    file_hash: Mapped[str | None] = mapped_column(
+        String(64), unique=True, index=True, nullable=True
+    )
     status: Mapped[ClaimStatus] = mapped_column(
         SAEnum(ClaimStatus), default=ClaimStatus.PENDING
     )
