@@ -208,13 +208,22 @@
           : data.detail?.message || "Upload failed";
         return msg(errMsg, true);
       }
-      msg(`Saved: ${data.title} (${data.currency} ${data.amount})`);
+      const saved = Array.isArray(data) ? data : [data];
+      msg(`Saved ${saved.length} claim${saved.length === 1 ? "" : "s"}: ${saved.map(c => `${c.title} (${c.currency} ${c.amount})`).join(", ")}`);
       document.getElementById("file").value = "";
       loadClaims();
     }
 
     function renderClaim(c) {
       const statusCls = `badge-${esc(c.status)}`;
+      const detailsEntries = Object.entries(c.details || {});
+      const details = detailsEntries.length
+        ? `<div class="section-label">Details</div>
+           <div class="chips">
+             ${detailsEntries.map(([k, v]) => `<span class="chip">${fmtLabel(k)}: <strong>${esc(v)}</strong></span>`).join("")}
+           </div>`
+        : "";
+
       const timeline = c.timeline?.length
         ? `<div class="section-label">Timeline</div>
            <div class="chips">
@@ -252,22 +261,26 @@
               <div class="metric-label">Total Claimed</div>
               <div class="metric-value">${fmtMoney(c.currency, c.amount)}</div>
             </div>
+            ${c.estimated_repair_cost != null ? `
             <div>
               <div class="metric-label">Repair / Invoice</div>
               <div class="metric-value">${fmtMoney(c.currency, c.estimated_repair_cost)}</div>
-            </div>
+            </div>` : ""}
+            ${c.indicative_net_amount != null ? `
             <div>
               <div class="metric-label">Indicative Net</div>
               <div class="metric-value">${fmtMoney(c.currency, c.indicative_net_amount)}</div>
-            </div>
+            </div>` : ""}
+            ${(c.incident_date || c.submission_date) ? `
             <div>
               <div class="metric-label">Incident / Submitted</div>
               <div class="metric-value" style="font-size:0.84rem; font-weight:500;">
                 ${esc(c.incident_date ?? "—")} / ${esc(c.submission_date ?? "—")}
               </div>
-            </div>
+            </div>` : ""}
           </div>
 
+          ${details}
           ${timeline}
           ${missing}
           ${warnings}

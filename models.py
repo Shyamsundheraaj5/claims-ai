@@ -1,18 +1,25 @@
 from datetime import date, datetime, timezone
-from sqlalchemy import Date, DateTime, Enum as SAEnum, Float, ForeignKey, JSON, String
+from sqlalchemy import Boolean, Date, DateTime, Enum as SAEnum, Float, ForeignKey, Index, JSON, String, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from database import Base
-from schemas import ClaimStatus
+from schemas import ClaimStatus, UserRole
 
 
 class Claim(Base):
     __tablename__ = "claims"
+    __table_args__ = (
+        Index(
+            "ix_claims_claim_number_active",
+            "claim_number",
+            unique=True,
+            postgresql_where=text("is_deleted = false"),
+            sqlite_where=text("is_deleted = 0"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
     title: Mapped[str] = mapped_column(String(100))
-    claim_number: Mapped[str | None] = mapped_column(
-        String(100), unique=True, index=True, nullable=True
-    )
+    claim_number: Mapped[str | None] = mapped_column(String(100), index=True, nullable=True)
     amount: Mapped[float] = mapped_column(Float)
     estimated_repair_cost: Mapped[float | None] = mapped_column(Float, nullable=True)
     indicative_net_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -26,19 +33,28 @@ class Claim(Base):
     police_report_reference: Mapped[str | None] = mapped_column(String(100), nullable=True)
     signature_present: Mapped[bool | None] = mapped_column(nullable=True)
     timeline: Mapped[list[dict]] = mapped_column(JSON, default=list)
+    details: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
     review_warnings: Mapped[list[str]] = mapped_column(JSON, default=list)
     file_hash: Mapped[str | None] = mapped_column(
-        String(64), unique=True, index=True, nullable=True
+        String(64), index=True, nullable=True
     )
     status: Mapped[ClaimStatus] = mapped_column(
         SAEnum(ClaimStatus), default=ClaimStatus.PENDING
     )
+    is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    review_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
 
-    user: Mapped["User"] = relationship(back_populates="claims")
+    user: Mapped["User"] = relationship(back_populates="claims", foreign_keys=[user_id])
+    audit_logs: Mapped[list["AuditLog"]] = relationship(
+        back_populates="claim", order_by="AuditLog.created_at"
+    )
+
 
 class User(Base):
     __tablename__ = "users"
@@ -46,10 +62,34 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
     hashed_password: Mapped[str] = mapped_column(String(255))
+    role: Mapped[UserRole] = mapped_column(
+        SAEnum(UserRole, name="userrole"),
+        default=UserRole.EMPLOYEE,
+        server_default=UserRole.EMPLOYEE.name,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )
 
-    claims: Mapped[list["Claim"]] = relationship(back_populates="user")
+    claims: Mapped[list["Claim"]] = relationship(
+        back_populates="user", foreign_keys=[Claim.user_id]
+    )
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    claim_id: Mapped[int] = mapped_column(ForeignKey("claims.id"), index=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    action: Mapped[str] = mapped_column(String(50))
+    old_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    new_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+
+    claim: Mapped["Claim"] = relationship(back_populates="audit_logs")
 
     

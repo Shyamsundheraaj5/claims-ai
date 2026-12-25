@@ -12,6 +12,17 @@ class ClaimStatus(str, Enum):
     REJECTED = "rejected"
 
 
+class UserRole(str, Enum):
+    EMPLOYEE = "employee"
+    REVIEWER = "reviewer"
+    ADMIN = "admin"
+
+
+class DetailEntry(BaseModel):
+    key: str = Field(..., min_length=1, max_length=60, examples=["pnr"])
+    value: str = Field(..., min_length=1, max_length=200, examples=["UE747D"])
+
+
 class TimelineEvent(BaseModel):
     event: str = Field(..., min_length=1, max_length=100, examples=["towing_receipt"])
     event_date: date = Field(..., examples=["2026-11-08"])
@@ -135,12 +146,14 @@ class ClaimCreate(BaseModel):
 
 # 1b. Extended schema used only for AI document extraction
 class ClaimExtract(ClaimCreate):
-    document_type: Literal["claim", "invoice", "receipt", "other"] = Field(
-        default="claim",
+    details: list[DetailEntry] = Field(
+        default_factory=list,
         description=(
-            "Classify the document first. Use 'claim', 'invoice', or 'receipt' only for genuine "
-            "expense/insurance claims, bills, or receipts. Use 'other' for offer letters, "
-            "appointment letters, resumes, contracts, ID cards, or unrelated documents."
+            "Category-specific key/value details visible on the document. "
+            "For travel: passenger_name, pnr, airline, flight_number, origin, destination, payment_method. "
+            "For motor: vehicle_registration, policy_number, garage_name. "
+            "For medical: patient_name, hospital, doctor. "
+            "For general: vendor, payment_method."
         ),
     )
     subtotal: float | None = Field(
@@ -160,11 +173,35 @@ class ClaimExtract(ClaimCreate):
     )
 
 
+class ClaimPacketExtract(BaseModel):
+    document_type: Literal["claim", "invoice", "receipt", "other"] = Field(
+        default="claim",
+        description=(
+            "Classify the document first. Use 'claim', 'invoice', or 'receipt' for genuine "
+            "expense/insurance claims, bills, payment receipts, and travel/flight/hotel tickets "
+            "or booking confirmations showing an amount paid. Use 'other' for offer letters, "
+            "appointment letters, grade reports, resumes, contracts, ID cards, or unrelated documents."
+        ),
+    )
+    claims: list[ClaimExtract] = Field(
+        default_factory=list,
+        description=(
+            "One entry per distinct claim, vehicle, or separate reimbursement receipt in the packet. "
+            "Do not merge unrelated claims; return an empty list if document_type is 'other'."
+        ),
+    )
+
+
 # 2. What the API returns in GET /claims and POST /claims
 class ClaimResponse(ClaimCreate):
     id: int
+    user_id: int
     status: ClaimStatus = ClaimStatus.PENDING
+    details: dict[str, str] = Field(default_factory=dict)
     review_warnings: list[str] = Field(default_factory=list)
+    review_note: str | None = None
+    reviewed_by: int | None = None
+    reviewed_at: datetime | None = None
     created_at: datetime
 
     @computed_field
@@ -182,13 +219,33 @@ class ClaimResponse(ClaimCreate):
     # This lets Pydantic read directly from SQLAlchemy models later in Stage 2!
     model_config = ConfigDict(from_attributes=True)
 
+class ClaimReviewRequest(BaseModel):
+    status: Literal[ClaimStatus.APPROVED, ClaimStatus.REJECTED]
+    review_note: str | None = Field(default=None, max_length=500)
+
+
+class AuditLogResponse(BaseModel):
+    id: int
+    claim_id: int
+    actor_id: int
+    action: str
+    old_status: str | None = None
+    new_status: str | None = None
+    note: str | None = None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class UserCreate(BaseModel):
     email: EmailStr
     password: str = Field(..., min_length=6)
 
+
 class UserResponse(BaseModel):
     id: int
     email: EmailStr
+    role: UserRole = UserRole.EMPLOYEE
     model_config = ConfigDict(from_attributes=True)
 
 class Token(BaseModel):
