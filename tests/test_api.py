@@ -273,3 +273,33 @@ def test_math_mismatch_flags_review_warning():
         assert "43500.0" in data["review_warnings"][0]
     finally:
         app.dependency_overrides.pop(get_genai_client, None)
+
+
+def test_timeline_and_chronology_warning():
+    from routers.claims import get_genai_client
+
+    payload = (
+        '{"title": "Timeline Claim", "claim_number": "MTR/26/1107/00001", '
+        '"amount": 49090.0, "estimated_repair_cost": 44840.0, "currency": "INR", '
+        '"category": "Auto Insurance Claim", "expense_date": "2026-11-07", '
+        '"incident_date": "2026-11-07", "submission_date": "2026-11-19", '
+        '"declaration_date": "2026-11-20", '
+        '"timeline": ['
+        '{"event": "towing_receipt", "event_date": "2026-11-05"}, '
+        '{"event": "final_invoice", "event_date": "2026-11-14"}'
+        ']}'
+    )
+    app.dependency_overrides[get_genai_client] = lambda: _make_fake_llm(payload)
+    try:
+        headers = _get_auth_headers()
+        res = client.post(
+            "/claims/upload",
+            files={"file": ("timeline.png", b"\x89PNG\r\n\x1a\ntimeline-test", "image/png")},
+            headers=headers,
+        )
+        assert res.status_code == 201
+        data = res.json()
+        assert len(data["timeline"]) == 2
+        assert any("towing_receipt" in w for w in data["review_warnings"])
+    finally:
+        app.dependency_overrides.pop(get_genai_client, None)

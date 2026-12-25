@@ -25,6 +25,7 @@ class Claim(Base):
     driving_licence_number: Mapped[str | None] = mapped_column(String(50), nullable=True)
     police_report_reference: Mapped[str | None] = mapped_column(String(100), nullable=True)
     signature_present: Mapped[bool | None] = mapped_column(nullable=True)
+    timeline: Mapped[list[dict]] = mapped_column(JSON, default=list)
     review_warnings: Mapped[list[str]] = mapped_column(JSON, default=list)
     file_hash: Mapped[str | None] = mapped_column(
         String(64), unique=True, index=True, nullable=True

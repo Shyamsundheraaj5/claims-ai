@@ -71,6 +71,8 @@ async def upload_claim_receipt(
         "`expense_date` is the date the incident or expense occurred (never the submission, declaration, or document date), "
         "`submission_date` is the date the claim was submitted or filed, and "
         "`declaration_date` is the date in the claimant declaration section. "
+        "Also list every dated milestone in `timeline` (such as towing_receipt, initial_estimate, "
+        "repairs_completed, final_invoice, inspection, assessment_worksheet). "
         "Use the 3-letter ISO currency code (e.g., INR, USD, CAD). "
         "For `driving_licence_number` and `police_report_reference`, return null if absent, "
         "marked 'NOT PROVIDED', or explained as not made (never copy the vehicle registration number). "
@@ -185,9 +187,40 @@ async def upload_claim_receipt(
                 f"Ancillary receipts detected ({extracted.currency} {ancillary_sum}) — verify inclusion in total claimed."
             )
 
-    claim_data = extracted.model_dump(exclude={"subtotal", "tax_amount", "line_items"})
+    if extracted.incident_date:
+        if extracted.submission_date and extracted.submission_date < extracted.incident_date:
+            warnings.append(
+                f"Chronology mismatch: submission_date ({extracted.submission_date}) is before "
+                f"incident_date ({extracted.incident_date})."
+            )
+        if extracted.declaration_date and extracted.declaration_date < extracted.incident_date:
+            warnings.append(
+                f"Chronology mismatch: declaration_date ({extracted.declaration_date}) is before "
+                f"incident_date ({extracted.incident_date})."
+            )
+        post_incident_terms = (
+            "towing",
+            "estimate",
+            "repair",
+            "invoice",
+            "inspection",
+            "assessment",
+            "submitted",
+            "declaration",
+        )
+        for ev in extracted.timeline:
+            label = ev.event.lower()
+            if any(t in label for t in post_incident_terms) and ev.event_date < extracted.incident_date:
+                warnings.append(
+                    f"Chronology mismatch: {ev.event} ({ev.event_date}) is before "
+                    f"incident_date ({extracted.incident_date})."
+                )
+
+    claim_data = extracted.model_dump(exclude={"subtotal", "tax_amount", "line_items", "timeline"})
+    timeline_json = [ev.model_dump(mode="json") for ev in extracted.timeline]
     new_claim = Claim(
         **claim_data,
+        timeline=timeline_json,
         user_id=current_user.id,
         file_hash=file_hash,
         review_warnings=warnings,

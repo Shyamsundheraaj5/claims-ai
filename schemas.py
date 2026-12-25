@@ -10,6 +10,11 @@ class ClaimStatus(str, Enum):
     REJECTED = "rejected"
 
 
+class TimelineEvent(BaseModel):
+    event: str = Field(..., min_length=1, max_length=100, examples=["towing_receipt"])
+    event_date: date = Field(..., examples=["2026-11-08"])
+
+
 class LineItem(BaseModel):
     description: str = Field(..., min_length=1, max_length=200)
     amount: float = Field(..., description="Line item amount (negative for credits/refunds)")
@@ -102,6 +107,14 @@ class ClaimCreate(BaseModel):
         description=(
             "True only if an actual claimant signature is present. Return false or null for "
             "blank signature lines or placeholder text such as '[SYNTHETIC SIGNATURE PLACEHOLDER]'."
+        ),
+    )
+    timeline: list[TimelineEvent] = Field(
+        default_factory=list,
+        description=(
+            "All dated events in the packet (e.g., accident, towing_receipt, initial_estimate, "
+            "repairs_completed, final_invoice, inspection, claim_submitted, declaration_signed, "
+            "assessment_worksheet)."
         ),
     )
 
