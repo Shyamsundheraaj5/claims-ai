@@ -1,91 +1,184 @@
 # claims-ai
 
-FastAPI backend for authenticated expense/insurance claim ingestion, PostgreSQL persistence, and structured document extraction via Google Gemini (`gemini-3.5-flash-lite`).
+An internal Claims & Approval API built with **FastAPI**, **PostgreSQL**, **SQLAlchemy 2.0**, **Alembic**, and **Google Gemini** (`gemini-3.5-flash-lite`).
 
-## Stack
+Submit claims with labeled proof files, verify claimed values against AI-extracted evidence, enforce `employee -> reviewer -> admin` workflows, and record every action in an immutable audit log.
 
-- **API:** FastAPI, Pydantic v2, `pydantic-settings`
-- **Database:** PostgreSQL 16, SQLAlchemy 2.0, Alembic
-- **Auth:** PyJWT (`HS256`), `pwdlib` (Argon2)
-- **Extraction:** `google-genai` (async `client.aio`), `pypdf`
-- **Tests:** `pytest`, `TestClient`, in-memory SQLite override, `FakeLLM`
-- **UI:** Single-file HTML/CSS/JS card UI served at `GET /` (with HTML escaping on rendered fields)
+---
 
-## Key Implementation Details
+## Architecture
 
-- **Shared LLM client:** Single `genai.Client` initialized once in FastAPI `lifespan` (`request.state.llm`) with `SecretStr` config loading from `.env`.
-- **Non-blocking upload path:** `pypdf` page counting runs via `run_in_threadpool`; Gemini extraction runs asynchronously with a `30s` timeout.
-- **Upload validation:** Magic-byte verification (`%PDF`, PNG, JPEG), `10 MB` max file size, `10` page max for PDFs.
-- **Document gatekeeping:** `ClaimExtract.document_type` (`claim`, `invoice`, `receipt`, `other`) classifies the upload first. Non-claim PDFs (offer letters, grade reports, resumes) are rejected with `422` before saving—even if required fields are missing.
-- **Deduplication:** Two-layer uniqueness using `SHA-256` `file_hash` (checked before calling Gemini) and unique indexed `claim_number` in PostgreSQL (`409 Conflict`).
-- **Financial & date disambiguation:** Separates `amount` (total claimed), `estimated_repair_cost` (prefers final invoice total over initial estimate), `indicative_net_amount`, `expense_date`, `incident_date`, `submission_date`, and `declaration_date`, plus a flexible `timeline` JSON column for additional dated milestones.
-- **Category rule registry (`rules.py`):** Maps `motor`, `travel`, `medical`, and `general` to category-specific `required_fields` (driving `missing_fields`) and `check_chronology` flags, avoiding false positives across document types.
-- **Missing field handling:** Normalizes placeholder strings (`NOT PROVIDED`, `N/A`, explanatory `"no police report"` text) to `null` via Pydantic `@field_validator` and exposes computed `missing_fields` on `ClaimResponse`.
-- **Deterministic math checks:** `ClaimExtract` captures `line_items` tagged as `invoice`, `ancillary`, or `credit_note`. Python sums `invoice` lines and compares against printed `subtotal` (or `invoice + tax + credits` vs. `amount`), recording discrepancies and ancillary totals in `review_warnings`.
-- **Prompt-injection guardrails:** `system_instruction` treats document text/images as untrusted data; zero tool calling; strict JSON schema validation (`0 < amount <= 10,000,000`, `^[A-Z]{3}$` currency); server-owned `user_id` and `PENDING` status; rejects `amount > 2x estimated_repair_cost` with `422`.
-- **Controlled error mapping:** Raw provider codes are logged server-side via `logger.warning`, while clients receive user-friendly messages:
-  - `409` duplicate `file_hash` or `claim_number`
-  - `415` invalid file signature
-  - `422` non-claim document (`document_type == "other"`), missing `amount`, schema failure, or `> 2x` repair cost check
-  - `502` upstream Gemini `429`/`5xx` overload or empty response
-  - `504` extraction timeout (`> 30s`)
+```mermaid
+flowchart LR
+    UI["Web UI / API Client"] --> API["FastAPI"]
+    API --> AUTH["JWT + RBAC"]
+    API --> DB[("PostgreSQL 16")]
+    API --> FS[("Local uploads/")]
+    API --> LLM["Gemini 3.5 Flash Lite"]
+```
 
-## Verification
+---
 
-- `12 passed` in `tests/test_api.py` (health, auth, claims CRUD, receipt upload, duplicate `409`, missing amount `422`, empty response `502`, multi-amount/multi-date extraction, placeholder normalization, subtotal math mismatch warning, timeline chronology warning, non-claim rejection `422`, travel ticket rule routing).
-- Observed API usage during testing: `20` requests, `28,534` input tokens, `3,802` output tokens (~`1,427` in / `190` out per packet).
-- Verified end-to-end against PostgreSQL 16:
-  - Clean 3-page claim packet (`MTR/26/0917/00482`): extracted `INR 49090` total, `INR 44840` final invoice (over `45430` estimate), `INR 34400` net, dates `2026-11-07` / `2026-11-19` / `2026-11-20`, `signature_present: false`.
-  - Stress-test packet (`MTR/26/1225/00894`): read rotated `INR 2650` towing receipt separately, isolated invoice subtotal mismatch (`42000.0` vs. `43500.0`, diff `1500.0`), populated `timeline`, and kept missing fields `null`.
-  - Real travel ticket (`GOFLDNTAOI959408837`): extracted `INR 7318`, `Travel`, `booking_date: 2026-11-06`, `flight_date: 2026-11-08` with zero false warnings or motor missing fields after adding `rules.py`.
-  - Non-claim PDF (grade report): rejected with `422` without persisting to PostgreSQL.
+## Claim Lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending : Create / Upload
+    pending --> approved : Reviewer or Admin
+    pending --> rejected : Reviewer or Admin (note required)
+    rejected --> pending : Owner Follow-up
+    approved --> approved : Admin Override
+    approved --> rejected : Admin Override
+    rejected --> approved : Admin Override
+    approved --> closed : Admin Permanent Close
+    rejected --> closed : Admin Permanent Close
+    closed --> [*]
+```
+
+Every create, upload, update, attachment, proof request, verification, follow-up, approval, rejection, close, and soft-delete writes an immutable row to `audit_logs` in the same database transaction.
+
+---
+
+## Data Model
+
+```mermaid
+erDiagram
+    USERS ||--o{ CLAIMS : submits
+    USERS ||--o{ AUDIT_LOGS : performs
+    CLAIMS ||--o{ CLAIM_ATTACHMENTS : has
+    CLAIMS ||--o{ AUDIT_LOGS : records
+
+    USERS {
+        int id PK
+        string email UK
+        string hashed_password
+        enum role "EMPLOYEE | REVIEWER | ADMIN"
+    }
+    CLAIMS {
+        int id PK
+        int user_id FK
+        string claim_number "partial UK (active)"
+        float amount
+        string currency
+        string category
+        date expense_date
+        enum status "pending | approved | rejected"
+        bool is_closed
+        bool is_deleted
+        json timeline
+        json details
+        json requested_items
+        json review_warnings
+        string last_verified_status "verified | mismatch | stale"
+    }
+    CLAIM_ATTACHMENTS {
+        int id PK
+        int claim_id FK
+        string file_key
+        string filename
+        string label
+        string content_type
+        string file_hash
+    }
+    AUDIT_LOGS {
+        int id PK
+        int claim_id FK
+        int actor_id FK
+        string action
+        string old_status
+        string new_status
+        string note
+    }
+```
+
+---
+
+## Roles & Permissions
+
+| Action | `employee` | `reviewer` | `admin` |
+| --- | :---: | :---: | :---: |
+| Submit / edit / attach proofs (own open claim) | Yes | Yes | Yes |
+| Verify proof with AI | Own | All | All |
+| View claim / files / audit log | Own | All | All |
+| Request custom text or strict-type file proofs | No | Yes | Yes |
+| Approve / reject `pending` claims | No | Others only | Any |
+| Override an already-reviewed claim | No | No | Yes |
+| Follow up on a rejected claim | Own | Own | Own |
+| Permanently close a decided claim | No | No | Yes |
+| Soft-delete an open claim | Own | Own | Any |
+
+---
+
+## Core Engineering Highlights
+
+- **Form-first + AI verification:** Claimers fill a structured form (plus freeform `details` and labeled supporting proofs). `POST /claims/{id}/verify` compares submitted values against attached proofs and flags `amount`, `currency`, `date`, and `reference` mismatches.
+- **AI verification freshness:** `last_verified_status` tracks `verified`, `mismatch`, and automatically flips to `stale` whenever the claim or attachments change.
+- **Custom proof requests:** Reviewers/admins can request mixed `text` and `file` items with strict `accepted_types` (`pdf`, `png`, `jpeg`) enforced with `415` on upload.
+- **Deduplication & soft deletes:** `SHA-256` `file_hash` lookup filters `is_deleted = false`; `claim_number` uses a partial unique index for active rows.
+- **Security & reliability:** `lifespan` shared async `genai.Client`, `SecretStr` config, `run_in_threadpool` for `pypdf`, magic-byte validation (`10 MB`, `10` pages), `30s` timeout, `system_instruction` untrusted-data framing, XSS-escaped card UI, and controlled `409` / `415` / `422` / `502` / `504` responses.
+- **Tests:** `21 passed` in `tests/test_api.py` using an isolated in-memory SQLite DB and `FakeLLM` dependency overrides.
+
+---
 
 ## Endpoints
 
-- `GET /` — HTML/JS card UI
-- `GET /health` — PostgreSQL connectivity check (`SELECT 1`)
-- `POST /register` — Create user account
-- `POST /login` — Issue JWT bearer token (`60` min expiry)
-- `GET /claims` — List authenticated user's claims
-- `POST /claims` — Create claim manually
-- `POST /claims/upload` — Upload PDF/JPEG/PNG for Gemini extraction
-- `GET /claims/{claim_id}` — Fetch single claim
-- `DELETE /claims/{claim_id}` — Delete claim (`204`)
+| Group | Method | Path | Purpose |
+| --- | --- | --- | --- |
+| System | `GET` | `/`, `/health` | Web UI, PostgreSQL health check |
+| Auth | `POST` / `GET` | `/register`, `/login`, `/me` | Account creation, JWT login (`60m`), current user |
+| Claims | `GET` / `POST` | `/claims` | List active claims (role-scoped), create claim |
+| Claims | `GET` / `PATCH` / `DELETE` | `/claims/{id}` | Fetch, update, soft-delete |
+| AI | `POST` | `/claims/upload` | Extract 1+ claims from a PDF/image packet |
+| AI | `POST` | `/claims/{id}/verify` | Compare claimed values against attached proofs |
+| Proofs | `POST` / `GET` | `/claims/{id}/attachments`, `.../{att_id}/file` | Upload/download labeled proofs |
+| Workflow | `POST` | `/claims/{id}/request-info` | Request custom text or strict-type file proofs |
+| Workflow | `PATCH` | `/claims/{id}/review` | Approve or reject (note required on reject) |
+| Workflow | `POST` | `/claims/{id}/followup`, `/claims/{id}/proceed`, `/claims/{id}/close` | Appeal, missing-proof waiver, permanent close |
+| Audit | `GET` | `/claims/{id}/audit` | Read immutable audit trail |
+
+---
 
 ## Local Setup
 
-1. Install dependencies:
-   ```bash
-   uv sync
-   ```
+```bash
+uv sync
+```
 
-2. Create `.env` in the project root:
-   ```env
-   DATABASE_URL=postgresql+psycopg://USER:PASSWORD@localhost:5432/claims_db
-   SECRET_KEY=your-secret-key
-   GEMINI_API_KEY=your-gemini-api-key
-   ```
+Create `.env` in the project root:
 
-3. Apply database migrations:
-   ```bash
-   uv run alembic upgrade head
-   ```
+```env
+DATABASE_URL=postgresql+psycopg://USER:PASSWORD@localhost:5432/claims_db
+SECRET_KEY=your-secret-key
+GEMINI_API_KEY=your-gemini-api-key
+```
 
-4. Start the server:
-   ```bash
-   uv run uvicorn main:app --reload
-   ```
-   UI: `http://127.0.0.1:8000/` | OpenAPI docs: `http://127.0.0.1:8000/docs`
+Run migrations and start the server:
 
-## Tests
+```bash
+uv run alembic upgrade head
+uv run uvicorn main:app --reload
+```
+
+- UI: `http://127.0.0.1:8000/`
+- OpenAPI docs: `http://127.0.0.1:8000/docs`
+
+Promote a test user to `REVIEWER` or `ADMIN`:
+
+```sql
+UPDATE users SET role = 'REVIEWER' WHERE email = 'reviewer@example.com';
+UPDATE users SET role = 'ADMIN'    WHERE email = 'admin@example.com';
+```
+
+Run tests:
 
 ```bash
 uv run pytest
 ```
 
+---
+
 ## Known Limitations
 
-- **Single claim per upload:** Extracts one `ClaimExtract` object per PDF; multi-claim packets require switching to a list schema and per-item validation.
-- **Synchronous request path:** Uploads up to `10` pages run inline with a `30s` timeout rather than via a background job queue (e.g., ARQ/Celery).
-- **Hard deletes & no RBAC:** `DELETE /claims/{id}` removes the row (and its `file_hash`) instead of soft-deleting for an audit trail; there is no admin role or approve/reject workflow yet.
-- **Byte-level file hashing:** SHA-256 catches exact duplicate files only; re-scanned or re-exported copies produce a different hash and rely on `claim_number` uniqueness.
+- **Local file storage:** Proof files live in `uploads/` for local dev; production should swap to S3/R2/MinIO.
+- **Synchronous AI path:** Extraction and verification run inline with a `30s` timeout rather than via a background queue (ARQ/Celery).
+- **No built-in user-role management UI:** Role promotion is done directly in PostgreSQL.
