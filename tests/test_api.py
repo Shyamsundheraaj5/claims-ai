@@ -325,3 +325,32 @@ def test_non_claim_document_returns_422():
         assert "does not appear to be a claim" in res.json()["detail"]["message"]
     finally:
         app.dependency_overrides.pop(get_genai_client, None)
+
+
+def test_travel_ticket_uses_travel_rules():
+    from routers.claims import get_genai_client
+
+    payload = (
+        '{"document_type": "receipt", "title": "Goibibo Flight Ticket Chennai to Surat", '
+        '"claim_number": "GOFLDNTAOI959408837", "amount": 7318.0, "currency": "INR", '
+        '"category": "Travel", "expense_date": "2026-11-08", '
+        '"incident_date": "2026-11-08", "submission_date": "2026-11-06", '
+        '"timeline": ['
+        '{"event": "booking_date", "event_date": "2026-11-06"}, '
+        '{"event": "flight_date", "event_date": "2026-11-08"}'
+        ']}'
+    )
+    app.dependency_overrides[get_genai_client] = lambda: _make_fake_llm(payload)
+    try:
+        headers = _get_auth_headers()
+        res = client.post(
+            "/claims/upload",
+            files={"file": ("flight.png", b"\x89PNG\r\n\x1a\nflight-ticket", "image/png")},
+            headers=headers,
+        )
+        assert res.status_code == 201
+        data = res.json()
+        assert data["missing_fields"] == []
+        assert data["review_warnings"] == []
+    finally:
+        app.dependency_overrides.pop(get_genai_client, None)

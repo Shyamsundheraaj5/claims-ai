@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import io
+import json
 import logging
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
@@ -16,6 +17,7 @@ from sqlalchemy.orm import Session
 from auth import get_current_user
 from database import get_db
 from models import Claim, User
+from rules import get_rules
 from schemas import ClaimCreate, ClaimExtract, ClaimResponse
 
 router = APIRouter(prefix="/claims", tags=["Claims"])
@@ -74,7 +76,7 @@ async def upload_claim_receipt(
         "`indicative_net_amount` is any separate net payable amount. "
         "Keep dates separate: `incident_date` is the date of the incident, "
         "`expense_date` is the date the incident or expense occurred (never the submission, declaration, or document date), "
-        "`submission_date` is the date the claim was submitted or filed, and "
+        "`submission_date` is the date the claim was submitted or filed (never a travel booking or purchase date), and "
         "`declaration_date` is the date in the claimant declaration section. "
         "Also list every dated milestone in `timeline` (such as towing_receipt, initial_estimate, "
         "repairs_completed, final_invoice, inspection, assessment_worksheet). "
@@ -136,6 +138,17 @@ async def upload_claim_receipt(
     try:
         extracted = ClaimExtract.model_validate_json(response.text)
     except ValidationError as exc:
+        try:
+            raw_data = json.loads(response.text)
+        except ValueError:
+            raw_data = {}
+        if isinstance(raw_data, dict) and raw_data.get("document_type") == "other":
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail={
+                    "message": "Uploaded document does not appear to be a claim, invoice, or receipt."
+                },
+            )
         missing_fields = [
             ".".join(str(p) for p in err["loc"])
             for err in exc.errors()
@@ -207,7 +220,8 @@ async def upload_claim_receipt(
                 f"Ancillary receipts detected ({extracted.currency} {ancillary_sum}) — verify inclusion in total claimed."
             )
 
-    if extracted.incident_date:
+    rules = get_rules(extracted.category, extracted.title)
+    if rules["check_chronology"] and extracted.incident_date:
         if extracted.submission_date and extracted.submission_date < extracted.incident_date:
             warnings.append(
                 f"Chronology mismatch: submission_date ({extracted.submission_date}) is before "

@@ -3,6 +3,8 @@ from enum import Enum
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, field_validator
 
+from rules import get_rules
+
 
 class ClaimStatus(str, Enum):
     PENDING = "pending"
@@ -168,14 +170,14 @@ class ClaimResponse(ClaimCreate):
     @computed_field
     @property
     def missing_fields(self) -> list[str]:
-        missing: list[str] = []
-        if self.driving_licence_number is None:
-            missing.append("driving_licence_number")
-        if self.police_report_reference is None:
-            missing.append("police_report_reference")
-        if not self.signature_present:
-            missing.append("signature")
-        return missing
+        required = get_rules(self.category, self.title)["required_fields"]
+        checks = {
+            "claim_number": bool(self.claim_number),
+            "driving_licence_number": self.driving_licence_number is not None,
+            "police_report_reference": self.police_report_reference is not None,
+            "signature": bool(self.signature_present),
+        }
+        return [field for field in required if not checks.get(field, False)]
 
     # This lets Pydantic read directly from SQLAlchemy models later in Stage 2!
     model_config = ConfigDict(from_attributes=True)
