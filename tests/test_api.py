@@ -72,3 +72,41 @@ def test_register_login_and_claims():
     assert res.status_code == 200
     assert len(res.json()) == 1
     assert res.json()[0]["id"] == claim_id
+
+
+class _FakeAsyncModels:
+    async def generate_content(self, **kwargs):
+        from types import SimpleNamespace
+        return SimpleNamespace(
+            text='{"title": "Flight Ticket", "amount": 4500.0, "category": "Travel", "expense_date": "2026-12-25"}'
+        )
+
+
+class FakeLLM:
+    def __init__(self):
+        from types import SimpleNamespace
+        self.aio = SimpleNamespace(models=_FakeAsyncModels())
+
+
+def test_upload_claim_receipt():
+    from routers.claims import get_genai_client
+
+    app.dependency_overrides[get_genai_client] = lambda: FakeLLM()
+    try:
+        res = client.post(
+            "/login",
+            data={"username": "pytest@example.com", "password": "password123"},
+        )
+        token = res.json()["access_token"]
+
+        res = client.post(
+            "/claims/upload",
+            files={"file": ("receipt.png", b"\x89PNG\r\n\x1a\nfake-png-bytes", "image/png")},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert res.status_code == 201
+        data = res.json()
+        assert data["title"] == "Flight Ticket"
+        assert data["amount"] == 4500.0
+    finally:
+        app.dependency_overrides.pop(get_genai_client, None)

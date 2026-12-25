@@ -1,11 +1,21 @@
+from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, HTTPException
+from google import genai
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from config import settings
 from database import get_db
 from routers import auth, claims
 
-app = FastAPI(title="Claims API")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    client = genai.Client(api_key=settings.GEMINI_API_KEY.get_secret_value())
+    yield {"llm": client}
+
+
+app = FastAPI(title="Claims API", lifespan=lifespan)
 
 app.include_router(auth.router)
 app.include_router(claims.router)
