@@ -303,3 +303,25 @@ def test_timeline_and_chronology_warning():
         assert any("towing_receipt" in w for w in data["review_warnings"])
     finally:
         app.dependency_overrides.pop(get_genai_client, None)
+
+
+def test_non_claim_document_returns_422():
+    from routers.claims import get_genai_client
+
+    payload = (
+        '{"document_type": "other", "title": "Letter of Appointment", '
+        '"amount": 5000.0, "currency": "INR", "category": "Internship Stipend", '
+        '"expense_date": "2027-01-01"}'
+    )
+    app.dependency_overrides[get_genai_client] = lambda: _make_fake_llm(payload)
+    try:
+        headers = _get_auth_headers()
+        res = client.post(
+            "/claims/upload",
+            files={"file": ("offer.png", b"\x89PNG\r\n\x1a\noffer-letter", "image/png")},
+            headers=headers,
+        )
+        assert res.status_code == 422
+        assert "does not appear to be a claim" in res.json()["detail"]["message"]
+    finally:
+        app.dependency_overrides.pop(get_genai_client, None)

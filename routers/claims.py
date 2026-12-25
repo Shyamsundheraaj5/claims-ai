@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import io
+import logging
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from google import genai
@@ -18,6 +19,7 @@ from models import Claim, User
 from schemas import ClaimCreate, ClaimExtract, ClaimResponse
 
 router = APIRouter(prefix="/claims", tags=["Claims"])
+logger = logging.getLogger(__name__)
 
 
 def get_genai_client(request: Request) -> genai.Client:
@@ -61,6 +63,9 @@ async def upload_claim_receipt(
         )
 
     prompt = (
+        "First classify `document_type`: use 'claim', 'invoice', or 'receipt' only for actual "
+        "claims, bills, or receipts, and use 'other' for non-claim documents such as offer letters, "
+        "appointment letters, resumes, or unrelated PDFs. "
         "Extract the claim details from this document without inventing missing values. "
         "Include `claim_number` if a claim or reference number is printed on the document. "
         "Keep amounts separate: `amount` is the final total amount claimed, "
@@ -110,9 +115,16 @@ async def upload_claim_receipt(
             detail="AI extraction timed out.",
         )
     except genai_errors.APIError as exc:
+        logger.warning("Gemini API error: status=%s message=%s", exc.code, exc.message)
+        if exc.code == 429:
+            user_msg = "Our AI scanner is busy right now. It's not your file—please wait a moment and try again."
+        elif exc.code in (500, 502, 503, 504):
+            user_msg = "Our AI scanner is temporarily unavailable. Your file wasn't rejected—please try again in a few seconds."
+        else:
+            user_msg = "We couldn't scan this file right now due to a service issue. Please try again later."
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"AI service error (status {exc.code}). Please try again later.",
+            detail=user_msg,
         )
 
     if not response.text:
@@ -141,6 +153,14 @@ async def upload_claim_receipt(
                     {"field": ".".join(str(p) for p in e["loc"]), "msg": e["msg"]}
                     for e in exc.errors()
                 ],
+            },
+        )
+
+    if extracted.document_type == "other":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "message": "Uploaded document does not appear to be a claim, invoice, or receipt."
             },
         )
 
@@ -216,7 +236,9 @@ async def upload_claim_receipt(
                     f"incident_date ({extracted.incident_date})."
                 )
 
-    claim_data = extracted.model_dump(exclude={"subtotal", "tax_amount", "line_items", "timeline"})
+    claim_data = extracted.model_dump(
+        exclude={"document_type", "subtotal", "tax_amount", "line_items", "timeline"}
+    )
     timeline_json = [ev.model_dump(mode="json") for ev in extracted.timeline]
     new_claim = Claim(
         **claim_data,

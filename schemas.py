@@ -133,6 +133,14 @@ class ClaimCreate(BaseModel):
 
 # 1b. Extended schema used only for AI document extraction
 class ClaimExtract(ClaimCreate):
+    document_type: Literal["claim", "invoice", "receipt", "other"] = Field(
+        default="claim",
+        description=(
+            "Classify the document first. Use 'claim', 'invoice', or 'receipt' only for genuine "
+            "expense/insurance claims, bills, or receipts. Use 'other' for offer letters, "
+            "appointment letters, resumes, contracts, ID cards, or unrelated documents."
+        ),
+    )
     subtotal: float | None = Field(
         default=None,
         description="Printed pre-tax subtotal on the invoice if listed separately",
