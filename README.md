@@ -1,8 +1,8 @@
 # claims-ai
 
-An internal Claims & Approval API built with **FastAPI**, **PostgreSQL**, **SQLAlchemy 2.0**, **Alembic**, and **Google Gemini** (`gemini-3.5-flash-lite`).
+An internal **employee expense reimbursement & approval API** built with **FastAPI**, **PostgreSQL 16**, **SQLAlchemy 2.0**, **Alembic**, and **Google Gemini** (`gemini-3.5-flash-lite`).
 
-Submit claims with labeled proof files, verify claimed values against AI-extracted evidence, enforce `employee -> reviewer -> admin` workflows, and record every action in an immutable audit log.
+Employees upload or photograph receipts to auto-fill claim fields, reviewers triage a side-by-side pending queue showing claimed vs. extracted values and broken policy rules, and admins manage roles, expense limits, immutable audit history, and CSV exports.
 
 ---
 
@@ -10,8 +10,8 @@ Submit claims with labeled proof files, verify claimed values against AI-extract
 
 ```mermaid
 flowchart LR
-    UI["Web UI / API Client"] --> API["FastAPI"]
-    API --> AUTH["JWT + RBAC"]
+    UI["Role-based Web UI / API Client"] --> API["FastAPI"]
+    API --> AUTH["JWT + RBAC + Rate Limit"]
     API --> DB[("PostgreSQL 16")]
     API --> FS[("Local uploads/")]
     API --> LLM["Gemini 3.5 Flash Lite"]
@@ -23,10 +23,13 @@ flowchart LR
 
 ```text
 main.py, config.py, database.py, models.py, schemas.py, auth.py, rules.py
-routers/   auth.py, claims.py            # HTTP routes, RBAC, DB & audit logging
+routers/   auth.py, claims.py, admin.py  # HTTP routes, RBAC, DB & audit logging
 services/  files.py, extraction.py       # Upload validation/storage, Gemini AI & math checks
-static/    index.html, styles.css, app.js # Vanilla HTML/CSS/JS frontend (no bundler)
-tests/     test_api.py                   # Isolated SQLite + FakeLLM + tmp_path uploads
+static/    index.html, styles.css, app.js # Role-based vanilla HTML/CSS/JS frontend (no bundler)
+scripts/   benchmark_receipts.py         # Receipt mismatch detection benchmark
+tests/     test_api.py                   # SQLite + PostgreSQL CI test suite (37 tests)
+.github/workflows/ci.yml                 # PostgreSQL 16 CI on push & pull requests
+Dockerfile, .dockerignore                # Non-root container image (excludes .env & uploads/)
 alembic/, samples/, uploads/
 ```
 
@@ -36,73 +39,19 @@ alembic/, samples/, uploads/
 
 ```mermaid
 stateDiagram-v2
-    [*] --> pending : Create / Upload
-    pending --> approved : Reviewer or Admin
-    pending --> rejected : Reviewer or Admin (note required)
+    [*] --> pending : Create / Upload / Prefill + Submit
+    pending --> approved : Reviewer or Admin (not own claim)
+    pending --> rejected : Reviewer or Admin (note required, not own claim)
     rejected --> pending : Owner Follow-up
-    approved --> approved : Admin Override
-    approved --> rejected : Admin Override
-    rejected --> approved : Admin Override
-    approved --> closed : Admin Permanent Close
-    rejected --> closed : Admin Permanent Close
+    approved --> approved : Admin Override (not own claim)
+    approved --> rejected : Admin Override (not own claim)
+    rejected --> approved : Admin Override (not own claim)
+    approved --> closed : Admin Permanent Close (not own claim)
+    rejected --> closed : Admin Permanent Close (not own claim)
     closed --> [*]
 ```
 
-Every create, upload, update, attachment, proof request, verification, follow-up, approval, rejection, close, and soft-delete writes an immutable row to `audit_logs` in the same database transaction.
-
----
-
-## Data Model
-
-```mermaid
-erDiagram
-    USERS ||--o{ CLAIMS : submits
-    USERS ||--o{ AUDIT_LOGS : performs
-    CLAIMS ||--o{ CLAIM_ATTACHMENTS : has
-    CLAIMS ||--o{ AUDIT_LOGS : records
-
-    USERS {
-        int id PK
-        string email UK
-        string hashed_password
-        enum role "EMPLOYEE | REVIEWER | ADMIN"
-    }
-    CLAIMS {
-        int id PK
-        int user_id FK
-        string claim_number "partial UK (active)"
-        float amount
-        string currency
-        string category
-        date expense_date
-        enum status "pending | approved | rejected"
-        bool is_closed
-        bool is_deleted
-        json timeline
-        json details
-        json requested_items
-        json review_warnings
-        string last_verified_status "verified | mismatch | stale"
-    }
-    CLAIM_ATTACHMENTS {
-        int id PK
-        int claim_id FK
-        string file_key
-        string filename
-        string label
-        string content_type
-        string file_hash
-    }
-    AUDIT_LOGS {
-        int id PK
-        int claim_id FK
-        int actor_id FK
-        string action
-        string old_status
-        string new_status
-        string note
-    }
-```
+Every create, upload, update, attachment, proof request, verification, follow-up, approval, rejection, close, and soft-delete writes an immutable row to `audit_logs` in the same database transaction. A database-level `BEFORE UPDATE OR DELETE` trigger (`trg_audit_logs_immutable`) blocks tampering directly in PostgreSQL.
 
 ---
 
@@ -110,27 +59,34 @@ erDiagram
 
 | Action | `employee` | `reviewer` | `admin` |
 | --- | :---: | :---: | :---: |
-| Submit / edit / attach proofs (own open claim) | Yes | Yes | Yes |
-| Verify proof with AI | Own | All | All |
+| Scan receipt to auto-fill & submit own claim | Yes | Yes | Yes |
+| Edit / attach proofs / soft-delete own open claim | Yes | Yes | Yes |
+| Run AI proof verification | Own | Any claim | Any claim |
 | View claim / files / audit log | Own | All | All |
 | Request custom text or strict-type file proofs | No | Yes | Yes |
-| Approve / reject `pending` claims | No | Others only | Any |
-| Override an already-reviewed claim | No | No | Yes |
+| Approve / reject `pending` claims | No | Others only | Others only |
+| Override an already-reviewed claim | No | No | Others only |
 | Follow up on a rejected claim | Own | Own | Own |
-| Permanently close a decided claim | No | No | Yes |
-| Soft-delete an open claim | Own | Own | Any |
+| Permanently close a decided claim | No | No | Others only |
+| Export CSV (formula-safe) | Own | All | All |
+| Manage user roles & expense limits | No | No | Yes (cannot change own role or remove last admin) |
+| View cross-claim audit history | No | No | Yes |
+
+Because admins cannot approve, reject, override, or close their own claims, another `reviewer` or `admin` must be available—otherwise those claims remain `pending`.
 
 ---
 
 ## Core Engineering Highlights
 
-- **Form-first + AI verification:** Claimers fill a structured form (plus freeform `details` and labeled supporting proofs). `POST /claims/{id}/verify` compares submitted values against attached proofs and flags `amount`, `currency`, `date`, and `reference` mismatches.
-- **AI verification freshness:** `last_verified_status` tracks `verified`, `mismatch`, and automatically flips to `stale` whenever the claim or attachments change.
-- **Custom proof requests:** Reviewers/admins can request mixed `text` and `file` items with strict `accepted_types` (`pdf`, `png`, `jpeg`) enforced with `415` on upload.
-- **Deduplication & soft deletes:** `SHA-256` `file_hash` lookup filters `is_deleted = false`; `claim_number` uses a partial unique index for active rows.
-- **Security & reliability:** `lifespan` shared async `genai.Client`, `SecretStr` config, `run_in_threadpool` for `pypdf`, magic-byte validation (`10 MB`, `10` pages), `30s` timeout, `system_instruction` untrusted-data framing, XSS-escaped card UI, and controlled `409` / `415` / `422` / `502` / `504` responses.
-- **Vanilla frontend:** Split into `static/index.html`, `static/styles.css`, and `static/app.js` with no frameworks or build step—served via FastAPI (`GET /` and `/static`), featuring status filter triage, collapsible claim form, native `<dialog>` modals, delegated event handlers, and XSS-escaped rendering.
-- **Tests:** `21 passed` in `tests/test_api.py` using an isolated in-memory SQLite DB, `FakeLLM` dependency overrides, and an `autouse` `tmp_path` upload fixture.
+- **Exact money handling:** `Decimal` and `NUMERIC(12, 2)` across models, schemas, and line-item/proof math checks.
+- **Policy engine & duplicate flagging:** Category INR limits and submission deadlines (`travel`: 50k/30d, `meal`: 5k/14d, `medical`: 25k/45d, `office`: 15k/30d, `general`: 10k/30d), plus non-blocking duplicate flags by vendor/title, date, and amount.
+- **Concurrency safety:** Optimistic locking via `claims.version` and atomic conditional `UPDATE ... WHERE version = :v` prevents two reviewers from deciding a claim simultaneously (`409 Conflict`).
+- **Role-based vanilla UI:** Split into `static/index.html`, `static/styles.css`, and `static/app.js` with no frameworks or build step:
+  - **Employee:** Mobile-friendly receipt upload/camera capture (`POST /claims/prefill`), editable AI-filled form, and status tracker.
+  - **Reviewer:** Side-by-side pending queue with live receipt preview beside claimed vs. extracted values, highlighted mismatches, and policy flags.
+  - **Admin:** Role management, expense limits, cross-claim audit history, and CSV export.
+- **Security & reliability:** Login rate limiting (`5` attempts / `60s` → `429`), explicit `CORS_ORIGINS` allowlist, formula-injection escaping on CSV export (`=`, `+`, `-`, `@`), `SHA-256` active-row file dedupe, magic-byte checks (`10 MB`, `10` pages), `30s` Gemini timeout, `system_instruction` untrusted-data framing, and `lifespan`-shared async `genai.Client`.
+- **Automated CI:** GitHub Actions runs `uv sync --frozen`, `alembic upgrade head`, and all `37` tests against a real `postgres:16` service container on every push and pull request.
 
 ---
 
@@ -138,18 +94,16 @@ erDiagram
 
 | Metric | Value |
 | --- | --- |
-| API endpoints | `21` (`2` system, `3` auth, `16` claims / AI / workflow / audit) |
-| Database schema | `4` PostgreSQL tables, `18` Alembic migrations |
+| API endpoints | `28` (`2` system, `3` auth, `18` claims / AI / workflow / CSV / audit, `5` admin) |
+| Database schema | `4` PostgreSQL tables, `20` Alembic migrations |
 | RBAC roles | `3` (`employee`, `reviewer`, `admin`) |
-| Automated tests | `21 passed` (`tests/test_api.py`, ~`3.4s`) |
-| Python codebase | `2,708` lines across `13` files (app + tests, excluding migrations/static) |
-| Observed Gemini usage | `20` requests, `28,534` input / `3,802` output tokens (~`1,427` in / `190` out per packet) |
+| Automated tests | `37 passed` (PostgreSQL 16 in CI & SQLite locally) |
+| Python codebase | `3,876` lines across `15` files (app + scripts + tests, excluding migrations/static) |
 | Max upload size | `10 MB` per file (magic-byte checked: `%PDF`, `PNG`, `JPEG`) |
 | Max PDF pages | `10` pages (`pypdf`, offloaded via `run_in_threadpool`) |
 | AI request timeout | `30s` (`asyncio.timeout`) |
+| Login rate limit | `5` failed attempts per `60s` per IP + email (`429`) |
 | JWT expiry | `60 min` (`HS256`, Argon2 password hashing) |
-| File dedupe hash | `SHA-256` (`64`-char hex, active rows only) |
-| Max claim amount | `10,000,000` (with `> 2x` repair-cost sanity check) |
 
 ---
 
@@ -158,16 +112,21 @@ erDiagram
 | Group | Method | Path | Purpose |
 | --- | --- | --- | --- |
 | System | `GET` | `/`, `/health` | Web UI, PostgreSQL health check |
-| Auth | `POST` / `GET` | `/register`, `/login`, `/me` | Account creation, JWT login (`60m`), current user |
+| Auth | `POST` / `GET` | `/register`, `/login`, `/me` | Account creation, rate-limited JWT login, current user |
 | Claims | `GET` / `POST` | `/claims` | List active claims (role-scoped), create claim |
 | Claims | `GET` / `PATCH` / `DELETE` | `/claims/{id}` | Fetch, update, soft-delete |
+| Export | `GET` | `/claims/export` | Role-scoped, formula-safe CSV export |
+| AI | `POST` | `/claims/prefill` | Scan receipt to prefill form without saving |
 | AI | `POST` | `/claims/upload` | Extract 1+ claims from a PDF/image packet |
-| AI | `POST` | `/claims/{id}/verify` | Compare claimed values against attached proofs |
+| AI | `POST` | `/claims/{id}/verify` | Compare claimed values against proofs (`verification_report`) |
 | Proofs | `POST` / `GET` | `/claims/{id}/attachments`, `.../{att_id}/file` | Upload/download labeled proofs |
 | Workflow | `POST` | `/claims/{id}/request-info` | Request custom text or strict-type file proofs |
-| Workflow | `PATCH` | `/claims/{id}/review` | Approve or reject (note required on reject) |
-| Workflow | `POST` | `/claims/{id}/followup`, `/claims/{id}/proceed`, `/claims/{id}/close` | Appeal, missing-proof waiver, permanent close |
-| Audit | `GET` | `/claims/{id}/audit` | Read immutable audit trail |
+| Workflow | `PATCH` | `/claims/{id}/review` | Approve or reject with `expected_version` lock |
+| Workflow | `POST` | `/claims/{id}/followup`, `/claims/{id}/proceed`, `/claims/{id}/close` | Appeal, waiver, permanent close |
+| Audit | `GET` | `/claims/{id}/audit` | Read immutable per-claim audit trail |
+| Admin | `GET` / `PATCH` | `/admin/users`, `/admin/users/{id}/role` | List users, update roles |
+| Admin | `GET` / `PATCH` | `/admin/limits`, `/admin/limits/{category}` | Read/update category limits & deadlines |
+| Admin | `GET` | `/admin/audit` | Cross-claim audit history |
 
 ---
 
@@ -195,23 +154,32 @@ uv run uvicorn main:app --reload
 - UI: `http://127.0.0.1:8000/`
 - OpenAPI docs: `http://127.0.0.1:8000/docs`
 
-Promote a test user to `REVIEWER` or `ADMIN`:
-
-```sql
-UPDATE users SET role = 'REVIEWER' WHERE email = 'reviewer@example.com';
-UPDATE users SET role = 'ADMIN'    WHERE email = 'admin@example.com';
-```
-
-Run tests:
+### Docker
 
 ```bash
-uv run pytest
+docker build -t claims-ai .
+docker run --rm -p 8000:8000 --env-file .env \
+  -e DATABASE_URL=postgresql+psycopg://USER:PASSWORD@host.docker.internal:5432/claims_db \
+  -v claims_uploads:/app/uploads claims-ai
+```
+
+### Tests & Benchmark
+
+```bash
+# SQLite (fast local run)
+uv run pytest -q
+
+# Real PostgreSQL
+TEST_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@localhost:5432/claims_test_db uv run pytest -q
+
+# Receipt mismatch benchmark
+uv run python scripts/benchmark_receipts.py
 ```
 
 ---
 
 ## Known Limitations
 
-- **Local file storage:** Proof files live in `uploads/` for local dev; production should swap to S3/R2/MinIO.
-- **Synchronous AI path:** Extraction and verification run inline with a `30s` timeout rather than via a background queue (ARQ/Celery).
-- **No built-in user-role management UI:** Role promotion is done directly in PostgreSQL.
+- **Local file storage:** Proof files live in `uploads/` for local dev; production should swap `services/files.py` to private S3, Cloudflare R2, or MinIO.
+- **In-memory runtime limits & rate limiting:** Category limit updates and login rate-limit buckets reset on server restart; multi-worker deployments should back them with PostgreSQL/Redis.
+- **Synchronous AI path:** Extraction and verification run inline with a `30s` timeout rather than via a background job queue (ARQ/Celery).
