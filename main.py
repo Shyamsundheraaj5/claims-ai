@@ -8,12 +8,22 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from config import settings
-from database import get_db
+from database import SessionLocal, get_db
 from routers import admin, auth, claims
+import rules
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    try:
+        from models import PolicyLimit
+        with SessionLocal() as db:
+            for row in db.query(PolicyLimit).all():
+                if row.category in rules.CATEGORY_RULES:
+                    rules.CATEGORY_RULES[row.category]["max_amount_inr"] = row.max_amount_inr
+                    rules.CATEGORY_RULES[row.category]["submission_deadline_days"] = row.submission_deadline_days
+    except Exception:
+        pass
     client = genai.Client(api_key=settings.GEMINI_API_KEY.get_secret_value())
     yield {"llm": client}
 

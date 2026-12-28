@@ -146,6 +146,18 @@ class ClaimAttachment(Base):
     claim: Mapped["Claim"] = relationship(back_populates="attachments")
 
 
+class PolicyLimit(Base):
+    __tablename__ = "policy_limits"
+
+    category: Mapped[str] = mapped_column(String(30), primary_key=True)
+    max_amount_inr: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    submission_deadline_days: Mapped[int] = mapped_column(Integer)
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+
+
 # Database-level immutability for audit_logs (append-only)
 event.listen(
     AuditLog.__table__,
