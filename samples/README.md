@@ -1,3 +1,5 @@
-# Sample Test Documents
+# Sample Receipts
 
-Place synthetic claim PDFs here (no real PII, signatures, or company documents) for testing `POST /claims/upload`.
+Place **synthetic** employee work-expense receipts here for testing (travel, accommodation, meal, office, internet/phone, or training/software).
+
+Never commit real personal receipts or documents containing sensitive PII.
