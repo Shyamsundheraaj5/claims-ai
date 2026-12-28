@@ -51,7 +51,9 @@ stateDiagram-v2
     closed --> [*]
 ```
 
-Every create, upload, update, attachment, proof request, verification, follow-up, approval, rejection, close, and soft-delete writes an immutable row to `audit_logs` in the same database transaction. A database-level `BEFORE UPDATE OR DELETE` trigger (`trg_audit_logs_immutable`) blocks tampering directly in PostgreSQL.
+- `POST /claims/prefill` does not save a claim until the employee reviews and submits the form.
+- Open claims can also be soft-deleted (`is_deleted = true`) by the owner or an admin.
+- Every create, upload, update, attachment, proof request, verification, follow-up, approval, rejection, close, and soft-delete writes an immutable row to `audit_logs` in the same database transaction. A database-level `BEFORE UPDATE OR DELETE` trigger (`trg_audit_logs_immutable`) blocks tampering directly in PostgreSQL.
 
 ---
 
