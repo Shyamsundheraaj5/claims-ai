@@ -34,34 +34,34 @@ VERIFY_SYSTEM_INSTRUCTION = (
 )
 
 EXTRACTION_PROMPT = (
-    "First classify `document_type`: use 'claim', 'invoice', or 'receipt' for actual "
-    "claims, bills, payment receipts, and travel/flight/hotel tickets or booking confirmations "
-    "showing an amount paid. Use 'other' for non-claim documents such as offer letters, "
-    "appointment letters, grade reports, resumes, or unrelated PDFs (with an empty `claims` list). "
-    "Return one entry in `claims` per distinct claim, vehicle, or separate reimbursement receipt "
-    "without merging unrelated claims or inventing missing values. "
-    "Include `claim_number` if a claim or reference number is printed on the document. "
-    "Keep amounts separate: `amount` is the final total amount claimed, "
-    "`estimated_repair_cost` is the final repair invoice total if present "
-    "(prefer the final invoice over any initial repair estimate; use the estimate only if no final invoice exists), and "
+    "First classify `document_type`: use 'claim', 'invoice', or 'receipt' ONLY for employee "
+    "work-expense reimbursements: "
+    "Travel (flights, trains, cabs, fuel/mileage, parking, tolls), "
+    "Accommodation (hotels/lodging) and business Meals, "
+    "Office supplies and work equipment, "
+    "Internet or phone bills, and "
+    "Training, certifications, and software subscriptions. "
+    "Use 'other' (with an empty `claims` list) for out-of-scope or non-expense documents such as "
+    "motor or health insurance claims, salary slips/payroll, vendor invoices, company purchase orders, "
+    "offer letters, appointment letters, grade reports, resumes, or unrelated PDFs. "
+    "Return one entry in `claims` per distinct expense receipt without merging unrelated expenses "
+    "or inventing missing values. "
+    "Use one of these categories when it fits: Travel, Accommodation, Meal, Office, Connectivity, Training, General. "
+    "Include `claim_number` if a booking/invoice/receipt reference number is printed on the document. "
+    "Keep amounts separate: `amount` is the final total amount paid/claimed, "
+    "`estimated_repair_cost` is any printed pre-discount or reference estimate/quote total if present, and "
     "`indicative_net_amount` is any separate net payable amount. "
-    "Keep dates separate: `incident_date` is the date of the incident, "
-    "`expense_date` is the date the incident or expense occurred (never the submission, declaration, or document date), "
-    "`submission_date` is the date the claim was submitted or filed (never a travel booking or purchase date), and "
-    "`declaration_date` is the date in the claimant declaration section. "
-    "Also list every dated milestone in `timeline` (such as towing_receipt, initial_estimate, "
-    "repairs_completed, final_invoice, inspection, assessment_worksheet). "
-    "Put category-specific metadata in `details` (key/value pairs such as passenger_name, pnr, "
-    "airline, flight_number, origin, destination for travel; vehicle_registration, policy_number, "
-    "garage_name for motor; hospital, patient_name for medical). "
+    "Keep dates separate: `expense_date` is the date the travel or expense occurred (never a booking "
+    "or document generation date if a service date is listed), "
+    "`submission_date` is the date a claim was submitted if printed, and "
+    "`declaration_date` is the declaration date if printed. "
+    "List dated milestones in `timeline` (e.g. booking_date, travel_date, check_in, check_out, invoice_date). "
+    "Put category-specific metadata in `details` (key/value pairs such as vendor, passenger_name, pnr, "
+    "airline, flight_number, origin, destination for travel; hotel, check_in, check_out for accommodation; "
+    "provider, plan for connectivity; course, platform for training). "
     "Use the 3-letter ISO currency code (e.g., INR, USD, CAD). "
-    "For `driving_licence_number` and `police_report_reference`, return null if absent, "
-    "marked 'NOT PROVIDED', or explained as not made (never copy the vehicle registration number). "
-    "For `signature_present`, return false or null if only placeholder text or a blank line appears. "
-    "Inspect EVERY page carefully—including rotated, scanned, or embedded ancillary receipts "
-    "(such as towing, parking, or credit notes)—and capture each item in `line_items` with "
-    "`source` set to `'invoice'` (primary repair invoice lines), `'ancillary'` (separate towing/parking receipts), "
-    "or `'credit_note'` (refunds/credit notes), plus `subtotal` and `tax_amount` separately if printed. "
+    "Inspect EVERY page carefully and capture each line item in `line_items` with "
+    "`source` set to `'invoice'`, `'ancillary'`, or `'credit_note'`, plus `subtotal` and `tax_amount` separately if printed. "
     "Do NOT recalculate or alter printed totals; report the printed values so Python can verify math. "
     "If an optional field is absent, omit it or return null."
 )
@@ -226,7 +226,7 @@ async def extract_claim_packet(
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail={
-                    "message": "Uploaded document does not appear to be a claim, invoice, or receipt."
+                    "message": "Document is out of scope. Upload an employee work-expense receipt (travel, accommodation, meal, office, internet/phone, or training/software)."
                 },
             )
         missing_fields = [
@@ -253,7 +253,7 @@ async def extract_claim_packet(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={
-                "message": "Uploaded document does not appear to be a claim, invoice, or receipt."
+                "message": "Document is out of scope. Upload an employee work-expense receipt (travel, accommodation, meal, office, internet/phone, or training/software)."
             },
         )
     return packet

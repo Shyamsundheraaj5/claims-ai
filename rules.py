@@ -4,16 +4,23 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 IST = ZoneInfo("Asia/Kolkata")
-ExpenseCategory = Literal["travel", "meal", "medical", "office", "motor", "general"]
+ExpenseCategory = Literal["travel", "accommodation", "meal", "office", "connectivity", "training", "motor", "general"]
 
 # Policy configuration for employee expense reimbursement.
-# Amounts are expressed in INR; non-INR claims are flagged for manual limit review.
+# Amounts are expressed in INR; non-INR claims go to manual_review.
 CATEGORY_RULES: dict[ExpenseCategory, dict] = {
     "travel": {
-        "keywords": ("travel", "flight", "air", "hotel", "train", "bus", "ticket", "cab", "taxi", "uber", "ola", "lodging"),
+        "keywords": ("travel", "flight", "air", "train", "bus", "ticket", "cab", "taxi", "uber", "ola", "fuel", "mileage", "petrol", "diesel", "parking", "toll"),
         "required_fields": ("claim_number",),
         "check_chronology": False,
         "max_amount_inr": Decimal("50000.00"),
+        "submission_deadline_days": 30,
+    },
+    "accommodation": {
+        "keywords": ("accommodation", "hotel", "lodging", "stay", "resort", "airbnb", "hostel"),
+        "required_fields": ("claim_number",),
+        "check_chronology": False,
+        "max_amount_inr": Decimal("30000.00"),
         "submission_deadline_days": 30,
     },
     "meal": {
@@ -23,18 +30,25 @@ CATEGORY_RULES: dict[ExpenseCategory, dict] = {
         "max_amount_inr": Decimal("5000.00"),
         "submission_deadline_days": 14,
     },
-    "medical": {
-        "keywords": ("medical", "hospital", "doctor", "pharmacy", "clinic", "health"),
-        "required_fields": ("claim_number",),
-        "check_chronology": True,
-        "max_amount_inr": Decimal("25000.00"),
-        "submission_deadline_days": 45,
-    },
     "office": {
-        "keywords": ("office", "stationery", "equipment", "hardware", "software", "subscription", "keyboard", "mouse", "monitor", "supply"),
+        "keywords": ("office", "stationery", "equipment", "hardware", "keyboard", "mouse", "monitor", "supply", "supplies"),
         "required_fields": (),
         "check_chronology": False,
         "max_amount_inr": Decimal("15000.00"),
+        "submission_deadline_days": 30,
+    },
+    "connectivity": {
+        "keywords": ("internet", "broadband", "wifi", "wi-fi", "phone", "mobile", "telecom", "connectivity", "jio", "airtel"),
+        "required_fields": ("claim_number",),
+        "check_chronology": False,
+        "max_amount_inr": Decimal("3000.00"),
+        "submission_deadline_days": 30,
+    },
+    "training": {
+        "keywords": ("training", "certification", "certificate", "course", "udemy", "coursera", "workshop", "conference", "software", "subscription", "saas"),
+        "required_fields": ("claim_number",),
+        "check_chronology": False,
+        "max_amount_inr": Decimal("25000.00"),
         "submission_deadline_days": 30,
     },
     "motor": {
@@ -56,7 +70,7 @@ CATEGORY_RULES: dict[ExpenseCategory, dict] = {
 
 def classify_category(category: str, title: str = "") -> ExpenseCategory:
     text = f"{category} {title}".lower()
-    for kind in ("motor", "travel", "meal", "medical", "office"):
+    for kind in ("motor", "accommodation", "travel", "meal", "connectivity", "training", "office"):
         if any(kw in text for kw in CATEGORY_RULES[kind]["keywords"]):
             return kind
     return "general"

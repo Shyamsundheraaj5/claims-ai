@@ -346,7 +346,7 @@ def test_non_claim_document_returns_422():
             headers=_get_auth_headers(),
         )
         assert res.status_code == 422
-        assert "does not appear to be a claim" in res.json()["detail"]["message"]
+        assert "out of scope" in res.json()["detail"]["message"]
     finally:
         app.dependency_overrides.pop(get_genai_client, None)
 
