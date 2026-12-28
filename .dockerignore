@@ -1,0 +1,17 @@
+.env
+.env.*
+uploads/
+.venv/
+.git/
+.gitignore
+.pytest_cache/
+__pycache__/
+*.py[cod]
+.DS_Store
+samples/
+tests/
+GEMINI.md
+.agents/
+README.md
+Dockerfile
+.dockerignore
