@@ -1537,3 +1537,38 @@ def test_policy_deadline_uses_incident_and_submission_dates():
     assert bd_check["status"] == "failed"
     assert "51 days" in bd_check["detail"]
     assert "2026-11-19" in bd_check["detail"]
+
+
+def test_prefill_includes_fixed_vendor_and_payment_method():
+    from routers.claims import get_genai_client
+
+    _, headers = _create_user_and_headers("vendor_prefill@example.com", "EMPLOYEE")
+    payload = _packet(
+        [{
+            "title": "Stationery Purchase",
+            "claim_number": "SSM-TEST-0317",
+            "amount": 1679.0,
+            "currency": "INR",
+            "category": "Office",
+            "expense_date": "2026-10-05",
+            "vendor": "Sample Stationery Mart",
+            "payment_method": "Cash",
+        }],
+        document_type="receipt",
+    )
+    app.dependency_overrides[get_genai_client] = lambda: _make_fake_llm(payload)
+    try:
+        res = client.post(
+            "/claims/prefill",
+            files={"file": ("stationery.png", b"\x89PNG\r\n\x1a\nstationery", "image/png")},
+            headers=headers,
+        )
+        assert res.status_code == 200
+        data = res.json()
+        assert data["claim_number"] == "SSM-TEST-0317"
+        assert data["vendor"] == "Sample Stationery Mart"
+        assert data["payment_method"] == "Cash"
+        assert data["details"]["vendor"] == "Sample Stationery Mart"
+        assert data["details"]["payment_method"] == "Cash"
+    finally:
+        app.dependency_overrides.pop(get_genai_client, None)

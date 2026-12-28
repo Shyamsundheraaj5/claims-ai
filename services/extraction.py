@@ -47,7 +47,8 @@ EXTRACTION_PROMPT = (
     "Return one entry in `claims` per distinct expense receipt without merging unrelated expenses "
     "or inventing missing values. "
     "Use one of these categories when it fits: Travel, Accommodation, Meal, Office, Connectivity, Training, General. "
-    "Include `claim_number` if a booking/invoice/receipt reference number is printed on the document. "
+    "ALWAYS extract `claim_number` from any printed Receipt No, Invoice No, Bill No, Reference No, Order ID, Booking ID, or PNR (e.g. 'Receipt No: SSM-TEST-0317' -> 'SSM-TEST-0317'). "
+    "ALWAYS extract `vendor` (merchant/store/provider name, e.g. 'Sample Stationery Mart') and `payment_method` (e.g. 'Cash', 'UPI', 'Card', from lines like 'Paid by: Cash'). "
     "Keep amounts separate: `amount` is the final total amount paid/claimed, "
     "`estimated_repair_cost` is any printed pre-discount or reference estimate/quote total if present, and "
     "`indicative_net_amount` is any separate net payable amount. "
@@ -67,8 +68,10 @@ EXTRACTION_PROMPT = (
 )
 
 VERIFY_PROMPT = (
-    "Extract the claim proof details (title, claim_number, amount, currency, category, expense_date) "
+    "Extract the claim proof details (title, claim_number, amount, currency, category, expense_date, vendor, payment_method) "
     "from the attached proof document(s) without inventing missing values. "
+    "Treat any printed Receipt No, Invoice No, Bill No, Ref No, Order ID, Booking ID, or PNR as `claim_number` "
+    "(e.g. 'Receipt No: DCC-TEST-1042' -> 'DCC-TEST-1042'). "
     "Use the 3-letter ISO currency code (e.g., INR, USD, CAD). "
     "Sum multiple separate proof receipts only if they clearly belong to this single claim."
 )
@@ -156,10 +159,14 @@ def validate_and_build_claim(
                 )
 
     claim_data = extracted.model_dump(
-        exclude={"subtotal", "tax_amount", "line_items", "timeline", "details"}
+        exclude={"subtotal", "tax_amount", "line_items", "timeline", "details", "vendor", "payment_method"}
     )
     timeline_json = [ev.model_dump(mode="json") for ev in extracted.timeline]
     details_dict = {entry.key: entry.value for entry in extracted.details}
+    if extracted.vendor:
+        details_dict["vendor"] = extracted.vendor.strip()
+    if extracted.payment_method:
+        details_dict["payment_method"] = extracted.payment_method.strip()
     return Claim(
         **claim_data,
         timeline=timeline_json,

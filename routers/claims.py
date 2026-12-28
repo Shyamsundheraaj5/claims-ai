@@ -170,6 +170,10 @@ async def prefill_claim_from_receipt(
     packet = await extract_claim_packet(client, file_bytes, file.content_type)
     first = packet.claims[0]
     details_dict = {entry.key: entry.value for entry in first.details}
+    if first.vendor:
+        details_dict["vendor"] = first.vendor.strip()
+    if first.payment_method:
+        details_dict["payment_method"] = first.payment_method.strip()
     return {
         "document_type": packet.document_type,
         "title": first.title,
@@ -178,6 +182,8 @@ async def prefill_claim_from_receipt(
         "currency": first.currency,
         "category": first.category,
         "expense_date": str(first.expense_date),
+        "vendor": first.vendor,
+        "payment_method": first.payment_method,
         "details": details_dict,
     }
 

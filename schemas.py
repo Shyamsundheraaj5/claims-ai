@@ -148,6 +148,16 @@ class ClaimCreate(BaseModel):
 
 # 1b. Extended schema used only for AI document extraction
 class ClaimExtract(ClaimCreate):
+    vendor: str | None = Field(
+        default=None,
+        max_length=150,
+        description="Merchant, store, airline, hotel, restaurant, or service provider name (e.g., 'Sample Stationery Mart').",
+    )
+    payment_method: str | None = Field(
+        default=None,
+        max_length=60,
+        description="Payment method shown on the receipt (e.g., 'Cash', 'UPI', 'Credit Card', 'Debit Card', 'Net Banking').",
+    )
     details: list[DetailEntry] = Field(
         default_factory=list,
         description=(
