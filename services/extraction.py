@@ -1,6 +1,7 @@
 """Gemini extraction, proof verification, and claim math/chronology checks."""
 
 import asyncio
+from decimal import Decimal
 import json
 import logging
 
@@ -91,45 +92,45 @@ def validate_and_build_claim(
     file_key: str,
 ) -> Claim:
     """Validate extracted claim rules/math and construct an unsaved Claim ORM instance."""
+    warnings: list[str] = []
     if (
         extracted.estimated_repair_cost is not None
-        and extracted.amount > extracted.estimated_repair_cost * 2
+        and extracted.amount > extracted.estimated_repair_cost * Decimal("1.10")
     ):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail={
-                "message": "Claim amount exceeds 2x the estimated repair cost. Manual review required."
-            },
+        warnings.append(
+            f"Amount anomaly: claimed {extracted.currency} {extracted.amount.quantize(Decimal('0.01'))} "
+            f"exceeds reference invoice/estimate total {extracted.currency} "
+            f"{extracted.estimated_repair_cost.quantize(Decimal('0.01'))}."
         )
-
-    warnings: list[str] = []
     if extracted.line_items:
-        invoice_sum = round(
-            sum(item.amount for item in extracted.line_items if item.source == "invoice"),
-            2,
-        )
-        ancillary_sum = round(
-            sum(item.amount for item in extracted.line_items if item.source == "ancillary"),
-            2,
-        )
-        credit_sum = round(
-            sum(item.amount for item in extracted.line_items if item.source == "credit_note"),
-            2,
-        )
-        if extracted.subtotal is not None and abs(invoice_sum - extracted.subtotal) > 1.0:
-            diff = round(extracted.subtotal - invoice_sum, 2)
+        invoice_sum = sum(
+            (item.amount for item in extracted.line_items if item.source == "invoice"),
+            Decimal("0.00"),
+        ).quantize(Decimal("0.01"))
+        ancillary_sum = sum(
+            (item.amount for item in extracted.line_items if item.source == "ancillary"),
+            Decimal("0.00"),
+        ).quantize(Decimal("0.01"))
+        credit_sum = sum(
+            (item.amount for item in extracted.line_items if item.source == "credit_note"),
+            Decimal("0.00"),
+        ).quantize(Decimal("0.01"))
+        if extracted.subtotal is not None and abs(invoice_sum - extracted.subtotal) > Decimal("1.00"):
+            printed_sub = extracted.subtotal.quantize(Decimal("0.01"))
+            diff = (printed_sub - invoice_sum).quantize(Decimal("0.01"))
             warnings.append(
                 f"Subtotal mismatch: invoice line items sum to {extracted.currency} {invoice_sum}, "
-                f"but printed subtotal is {extracted.currency} {extracted.subtotal} (diff: {diff})."
+                f"but printed subtotal is {extracted.currency} {printed_sub} (diff: {diff})."
             )
         elif extracted.subtotal is None and extracted.tax_amount is not None:
-            expected_total = round(invoice_sum + extracted.tax_amount + credit_sum, 2)
-            if abs(expected_total - extracted.amount) > 1.0:
+            expected_total = (invoice_sum + extracted.tax_amount + credit_sum).quantize(Decimal("0.01"))
+            printed_total = extracted.amount.quantize(Decimal("0.01"))
+            if abs(expected_total - printed_total) > Decimal("1.00"):
                 warnings.append(
                     f"Total mismatch: invoice line items + tax = {extracted.currency} {expected_total}, "
-                    f"but printed total is {extracted.currency} {extracted.amount}."
+                    f"but printed total is {extracted.currency} {printed_total}."
                 )
-        if ancillary_sum > 0:
+        if ancillary_sum > Decimal("0.00"):
             warnings.append(
                 f"Ancillary receipts detected ({extracted.currency} {ancillary_sum}) — verify inclusion in total claimed."
             )
@@ -262,8 +263,8 @@ async def verify_proofs_with_ai(
     client: genai.Client,
     claim: Claim,
     parts: list[types.Part],
-) -> list[str]:
-    """Compare attached proof documents against the submitted claim and return mismatch warnings."""
+) -> tuple[list[str], list[dict[str, str]]]:
+    """Compare attached proof documents against the submitted claim and return (warnings, report)."""
     base_schema = ClaimCreate.model_json_schema()
     verify_schema = {k: v for k, v in base_schema.items() if k != "properties"}
     verify_schema["properties"] = {
@@ -307,20 +308,39 @@ async def verify_proofs_with_ai(
         )
 
     mismatches: list[str] = []
-    if abs(proof.amount - claim.amount) > 1.0:
-        mismatches.append(
-            f"Amount mismatch: claimed {claim.currency} {claim.amount}, proof shows {proof.currency} {proof.amount}."
-        )
+    report: list[dict[str, str]] = []
+
+    claimed_amt = claim.amount.quantize(Decimal("0.01"))
+    proof_amt = proof.amount.quantize(Decimal("0.01"))
+    if abs(proof_amt - claimed_amt) > Decimal("1.00"):
+        msg = f"Amount mismatch: claimed {claim.currency} {claimed_amt}, proof shows {proof.currency} {proof_amt}."
+        mismatches.append(msg)
+        report.append({"field": "amount", "status": "mismatch", "claimed": f"{claim.currency} {claimed_amt}", "proof": f"{proof.currency} {proof_amt}", "detail": msg})
+    else:
+        report.append({"field": "amount", "status": "matched", "claimed": f"{claim.currency} {claimed_amt}", "proof": f"{proof.currency} {proof_amt}", "detail": "Amounts match within tolerance."})
+
     if proof.currency != claim.currency:
-        mismatches.append(
-            f"Currency mismatch: claimed {claim.currency}, proof shows {proof.currency}."
-        )
+        msg = f"Currency mismatch: claimed {claim.currency}, proof shows {proof.currency}."
+        mismatches.append(msg)
+        report.append({"field": "currency", "status": "mismatch", "claimed": claim.currency, "proof": proof.currency, "detail": msg})
+    else:
+        report.append({"field": "currency", "status": "matched", "claimed": claim.currency, "proof": proof.currency, "detail": "Currency matches."})
+
     if proof.expense_date != claim.expense_date:
-        mismatches.append(
-            f"Date mismatch: claimed {claim.expense_date}, proof shows {proof.expense_date}."
-        )
-    if claim.claim_number and proof.claim_number and proof.claim_number != claim.claim_number:
-        mismatches.append(
-            f"Reference mismatch: claimed '{claim.claim_number}', proof shows '{proof.claim_number}'."
-        )
-    return mismatches
+        msg = f"Date mismatch: claimed {claim.expense_date}, proof shows {proof.expense_date}."
+        mismatches.append(msg)
+        report.append({"field": "expense_date", "status": "mismatch", "claimed": str(claim.expense_date), "proof": str(proof.expense_date), "detail": msg})
+    else:
+        report.append({"field": "expense_date", "status": "matched", "claimed": str(claim.expense_date), "proof": str(proof.expense_date), "detail": "Expense date matches."})
+
+    if claim.claim_number and proof.claim_number:
+        if proof.claim_number != claim.claim_number:
+            msg = f"Reference mismatch: claimed '{claim.claim_number}', proof shows '{proof.claim_number}'."
+            mismatches.append(msg)
+            report.append({"field": "claim_number", "status": "mismatch", "claimed": claim.claim_number, "proof": proof.claim_number, "detail": msg})
+        else:
+            report.append({"field": "claim_number", "status": "matched", "claimed": claim.claim_number, "proof": proof.claim_number, "detail": "Reference number matches."})
+    else:
+        report.append({"field": "claim_number", "status": "missing", "claimed": claim.claim_number or "—", "proof": proof.claim_number or "—", "detail": "Reference number missing on claim or proof."})
+
+    return mismatches, report

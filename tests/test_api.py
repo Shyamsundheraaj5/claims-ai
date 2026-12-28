@@ -1,23 +1,34 @@
+from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
 import json
+import os
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from database import Base, get_db
 from main import app
 
-# Use an isolated in-memory SQLite database for tests
-SQLALCHEMY_TEST_URL = "sqlite://"
-engine = create_engine(
-    SQLALCHEMY_TEST_URL,
-    connect_args={"check_same_thread": False},
-    poolclass=StaticPool,
-)
+# Use TEST_DATABASE_URL (PostgreSQL) when provided; otherwise isolated in-memory SQLite.
+SQLALCHEMY_TEST_URL = os.getenv("TEST_DATABASE_URL", "sqlite://")
+if SQLALCHEMY_TEST_URL.startswith("sqlite"):
+    engine = create_engine(
+        SQLALCHEMY_TEST_URL,
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+else:
+    engine = create_engine(SQLALCHEMY_TEST_URL)
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+if not SQLALCHEMY_TEST_URL.startswith("sqlite"):
+    with engine.begin() as conn:
+        conn.execute(text("DROP TRIGGER IF EXISTS trg_audit_logs_immutable ON audit_logs"))
+        conn.execute(text("DROP FUNCTION IF EXISTS prevent_audit_log_mutation()"))
+    Base.metadata.drop_all(bind=engine)
 Base.metadata.create_all(bind=engine)
 
 
@@ -35,8 +46,10 @@ client = TestClient(app)
 
 @pytest.fixture(autouse=True)
 def _isolate_upload_dir(tmp_path, monkeypatch):
+    from routers import auth as auth_router
     from routers import claims as claims_router
 
+    auth_router.reset_login_rate_limiter()
     monkeypatch.setattr(claims_router, "UPLOAD_DIR", tmp_path)
 
 
@@ -112,7 +125,7 @@ def test_upload_claim_receipt():
         data = res.json()
         assert len(data) == 1
         assert data[0]["title"] == "Flight Ticket"
-        assert data[0]["amount"] == 4500.0
+        assert Decimal(str(data[0]["amount"])) == Decimal("4500.00")
     finally:
         app.dependency_overrides.pop(get_genai_client, None)
 
@@ -196,9 +209,9 @@ def test_multi_amount_and_dates_extraction():
         )
         assert res.status_code == 201
         data = res.json()[0]
-        assert data["amount"] == 40000.0
-        assert data["estimated_repair_cost"] == 38500.0
-        assert data["indicative_net_amount"] == 38000.0
+        assert Decimal(str(data["amount"])) == Decimal("40000.00")
+        assert Decimal(str(data["estimated_repair_cost"])) == Decimal("38500.00")
+        assert Decimal(str(data["indicative_net_amount"])) == Decimal("38000.00")
         assert data["incident_date"] == "2026-12-12"
         assert data["submission_date"] == "2026-12-18"
     finally:
@@ -973,3 +986,494 @@ def test_request_info_fulfill_and_ai_verification_status(tmp_path, monkeypatch):
         assert v2.json()["last_verified_status"] == "verified"
     finally:
         app.dependency_overrides.pop(claims_router.get_genai_client, None)
+
+
+def _create_user_and_headers(email: str, role_name: str = "EMPLOYEE") -> tuple[int, dict[str, str]]:
+    from models import User
+    from schemas import UserRole
+
+    client.post("/register", json={"email": email, "password": "password123"})
+    db = TestingSessionLocal()
+    try:
+        user = db.query(User).filter(User.email == email).one()
+        user.role = UserRole[role_name]
+        db.commit()
+        user_id = user.id
+    finally:
+        db.close()
+    res = client.post("/login", data={"username": email, "password": "password123"})
+    assert res.status_code == 200
+    return user_id, {"Authorization": f"Bearer {res.json()['access_token']}"}
+
+
+def test_decimal_money_precision():
+    _, headers = _create_user_and_headers("decimal@example.com")
+    res = client.post(
+        "/claims",
+        json={
+            "title": "Coffee Receipt",
+            "claim_number": "DEC-001",
+            "amount": "1234.56",
+            "currency": "INR",
+            "category": "Meal",
+            "expense_date": "2026-12-20",
+        },
+        headers=headers,
+    )
+    assert res.status_code == 201
+    assert Decimal(str(res.json()["amount"])) == Decimal("1234.56")
+
+
+def test_admin_cannot_approve_or_override_own_claim():
+    _, admin_headers = _create_user_and_headers("selfadmin@example.com", "ADMIN")
+    created = client.post(
+        "/claims",
+        json={
+            "title": "Admin Travel",
+            "claim_number": "SELF-ADMIN-1",
+            "amount": "2500.00",
+            "currency": "INR",
+            "category": "Travel",
+            "expense_date": "2026-12-20",
+        },
+        headers=admin_headers,
+    )
+    assert created.status_code == 201
+    cid = created.json()["id"]
+
+    res = client.patch(
+        f"/claims/{cid}/review",
+        json={"status": "approved", "review_note": "Self approve"},
+        headers=admin_headers,
+    )
+    assert res.status_code == 403
+
+
+def test_optimistic_locking_blocks_stale_reviewer_decision():
+    _, emp_headers = _create_user_and_headers("lock_emp@example.com", "EMPLOYEE")
+    _, rev1_headers = _create_user_and_headers("lock_rev1@example.com", "REVIEWER")
+    _, rev2_headers = _create_user_and_headers("lock_rev2@example.com", "ADMIN")
+
+    created = client.post(
+        "/claims",
+        json={
+            "title": "Team Flight",
+            "claim_number": "LOCK-001",
+            "amount": "5000.00",
+            "currency": "INR",
+            "category": "Travel",
+            "expense_date": "2026-12-20",
+        },
+        headers=emp_headers,
+    )
+    assert created.status_code == 201
+    cid = created.json()["id"]
+    initial_version = created.json()["version"]
+    assert initial_version == 1
+
+    first = client.patch(
+        f"/claims/{cid}/review",
+        json={"status": "approved", "review_note": "Looks good", "expected_version": initial_version},
+        headers=rev1_headers,
+    )
+    assert first.status_code == 200
+    assert first.json()["version"] == 2
+
+    stale = client.patch(
+        f"/claims/{cid}/review",
+        json={"status": "rejected", "review_note": "Stale attempt", "expected_version": initial_version},
+        headers=rev2_headers,
+    )
+    assert stale.status_code == 409
+
+
+def test_audit_log_is_immutable_at_db_level():
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+
+    _, emp_headers = _create_user_and_headers("audit_imm@example.com", "EMPLOYEE")
+    created = client.post(
+        "/claims",
+        json={
+            "title": "Immutable Test",
+            "claim_number": "AUD-IMM-1",
+            "amount": "900.00",
+            "currency": "INR",
+            "category": "Meal",
+            "expense_date": "2026-12-20",
+        },
+        headers=emp_headers,
+    )
+    assert created.status_code == 201
+    cid = created.json()["id"]
+
+    db = TestingSessionLocal()
+    try:
+        with pytest.raises(IntegrityError):
+            db.execute(
+                text("UPDATE audit_logs SET note = 'tampered' WHERE claim_id = :cid"),
+                {"cid": cid},
+            )
+            db.commit()
+        db.rollback()
+
+        with pytest.raises(IntegrityError):
+            db.execute(
+                text("DELETE FROM audit_logs WHERE claim_id = :cid"),
+                {"cid": cid},
+            )
+            db.commit()
+        db.rollback()
+    finally:
+        db.close()
+
+
+def test_login_rate_limiting():
+    _create_user_and_headers("ratelimit@example.com", "EMPLOYEE")
+    for _ in range(5):
+        bad = client.post(
+            "/login",
+            data={"username": "ratelimit@example.com", "password": "wrongpassword"},
+        )
+        assert bad.status_code == 401
+
+    blocked = client.post(
+        "/login",
+        data={"username": "ratelimit@example.com", "password": "wrongpassword"},
+    )
+    assert blocked.status_code == 429
+    assert "Retry-After" in blocked.headers
+
+
+def test_users_cannot_access_other_users_claims_or_files():
+    _, owner_headers = _create_user_and_headers("owner_iso@example.com", "EMPLOYEE")
+    _, other_headers = _create_user_and_headers("other_iso@example.com", "EMPLOYEE")
+
+    created = client.post(
+        "/claims",
+        json={
+            "title": "Private Receipt",
+            "claim_number": "ISO-001",
+            "amount": "1500.00",
+            "currency": "INR",
+            "category": "Travel",
+            "expense_date": "2026-12-20",
+        },
+        headers=owner_headers,
+    )
+    assert created.status_code == 201
+    cid = created.json()["id"]
+
+    att = client.post(
+        f"/claims/{cid}/attachments",
+        files={"file": ("secret.png", b"\x89PNG\r\n\x1a\nsecret", "image/png")},
+        data={"label": "main"},
+        headers=owner_headers,
+    )
+    assert att.status_code == 201
+    att_id = att.json()["id"]
+
+    assert client.get(f"/claims/{cid}", headers=other_headers).status_code == 404
+    assert client.patch(f"/claims/{cid}", json={"title": "Hacked"}, headers=other_headers).status_code == 403
+    assert client.delete(f"/claims/{cid}", headers=other_headers).status_code == 404
+    assert client.get(f"/claims/{cid}/file", headers=other_headers).status_code == 403
+    assert client.get(f"/claims/{cid}/attachments/{att_id}/file", headers=other_headers).status_code == 403
+    assert client.get(f"/claims/{cid}/audit", headers=other_headers).status_code == 403
+
+
+def test_policy_checks_limits_and_deadlines():
+    _, headers = _create_user_and_headers("policy@example.com", "EMPLOYEE")
+    res = client.post(
+        "/claims",
+        json={
+            "title": "Team Lunch Catering",
+            "claim_number": "POL-001",
+            "amount": "9500.00",
+            "currency": "INR",
+            "category": "Meal",
+            "expense_date": "2026-10-01",
+        },
+        headers=headers,
+    )
+    assert res.status_code == 201
+    checks = {c["rule"]: c for c in res.json()["policy_checks"]}
+    assert checks["category_limit"]["status"] == "failed"
+    assert checks["submission_deadline"]["status"] == "failed"
+
+
+def test_duplicate_flagged_by_vendor_date_and_amount():
+    _, headers = _create_user_and_headers("dup_vda@example.com", "EMPLOYEE")
+    payload = {
+        "title": "Airport Cab",
+        "amount": "850.00",
+        "currency": "INR",
+        "category": "Travel",
+        "expense_date": "2026-12-20",
+        "details": {"vendor": "Uber India"},
+    }
+    first = client.post("/claims", json={**payload, "claim_number": "DUP-VDA-1"}, headers=headers)
+    second = client.post("/claims", json={**payload, "claim_number": "DUP-VDA-2"}, headers=headers)
+    assert first.status_code == 201 and second.status_code == 201
+    assert any("Possible duplicate" in w for w in second.json()["review_warnings"])
+
+
+def test_generalized_invoice_anomaly_warns_instead_of_422():
+    from routers.claims import get_genai_client
+
+    payload = _packet(
+        [{
+            "title": "Monitor Purchase",
+            "claim_number": "ANOM-001",
+            "amount": 25000.0,
+            "estimated_repair_cost": 10000.0,
+            "currency": "INR",
+            "category": "Office",
+            "expense_date": "2026-12-20",
+        }],
+        document_type="invoice",
+    )
+    app.dependency_overrides[get_genai_client] = lambda: _make_fake_llm(payload)
+    try:
+        res = client.post(
+            "/claims/upload",
+            files={"file": ("anom.png", b"\x89PNG\r\n\x1a\nanomaly-bytes", "image/png")},
+            headers=_get_auth_headers(),
+        )
+        assert res.status_code == 201
+        assert any("Amount anomaly" in w for w in res.json()[0]["review_warnings"])
+    finally:
+        app.dependency_overrides.pop(get_genai_client, None)
+
+
+def test_verification_report_shows_matched_and_mismatch():
+    from routers import claims as claims_router
+
+    _, headers = _create_user_and_headers("vrep@example.com", "EMPLOYEE")
+    created = client.post(
+        "/claims",
+        json={
+            "title": "Hotel Stay",
+            "claim_number": "VREP-001",
+            "amount": "4000.00",
+            "currency": "INR",
+            "category": "Travel",
+            "expense_date": "2026-12-20",
+        },
+        headers=headers,
+    )
+    cid = created.json()["id"]
+    client.post(
+        f"/claims/{cid}/attachments",
+        files={"file": ("hotel.png", b"\x89PNG\r\n\x1a\nhotel", "image/png")},
+        data={"label": "main"},
+        headers=headers,
+    )
+    proof_json = json.dumps({
+        "title": "Hotel Stay",
+        "claim_number": "VREP-001",
+        "amount": 3500.0,
+        "currency": "INR",
+        "category": "Travel",
+        "expense_date": "2026-12-20",
+    })
+    app.dependency_overrides[claims_router.get_genai_client] = lambda: _make_fake_llm(proof_json)
+    try:
+        res = client.post(f"/claims/{cid}/verify", headers=headers)
+        assert res.status_code == 200
+        report = {r["field"]: r["status"] for r in res.json()["verification_report"]}
+        assert report["amount"] == "mismatch"
+        assert report["currency"] == "matched"
+        assert report["expense_date"] == "matched"
+        assert report["claim_number"] == "matched"
+    finally:
+        app.dependency_overrides.pop(claims_router.get_genai_client, None)
+
+
+def test_csv_export_scopes_and_neutralizes_formulas():
+    _, emp_headers = _create_user_and_headers("csv_emp@example.com", "EMPLOYEE")
+    _, rev_headers = _create_user_and_headers("csv_rev@example.com", "REVIEWER")
+    created = client.post(
+        "/claims",
+        json={
+            "title": "=SUM(1,2) Lunch",
+            "claim_number": "CSV-001",
+            "amount": "450.00",
+            "currency": "INR",
+            "category": "Meal",
+            "expense_date": "2026-12-20",
+        },
+        headers=emp_headers,
+    )
+    assert created.status_code == 201
+
+    res = client.get("/claims/export", headers=emp_headers)
+    assert res.status_code == 200
+    assert res.headers["content-type"].startswith("text/csv")
+    assert "'=SUM(1,2) Lunch" in res.text
+    assert len(res.text.strip().splitlines()) == 2
+
+    rev_res = client.get("/claims/export?status=pending", headers=rev_headers)
+    assert rev_res.status_code == 200
+    assert "CSV-001" in rev_res.text
+
+
+def test_simultaneous_reviews_allow_only_one_winner():
+    _, emp_headers = _create_user_and_headers("race_emp@example.com", "EMPLOYEE")
+    _, rev1_headers = _create_user_and_headers("race_rev1@example.com", "REVIEWER")
+    _, rev2_headers = _create_user_and_headers("race_rev2@example.com", "REVIEWER")
+
+    created = client.post(
+        "/claims",
+        json={
+            "title": "Race Condition Flight",
+            "claim_number": "RACE-001",
+            "amount": "6000.00",
+            "currency": "INR",
+            "category": "Travel",
+            "expense_date": "2026-12-20",
+        },
+        headers=emp_headers,
+    )
+    cid = created.json()["id"]
+
+    def submit_review(headers, status_val, note):
+        return client.patch(
+            f"/claims/{cid}/review",
+            json={"status": status_val, "review_note": note, "expected_version": 1},
+            headers=headers,
+        ).status_code
+
+    if SQLALCHEMY_TEST_URL.startswith("sqlite"):
+        # In-memory SQLite StaticPool shares one connection across threads.
+        # Verify atomic optimistic locking sequentially here, and truly concurrently on PostgreSQL.
+        codes = sorted([
+            submit_review(rev1_headers, "approved", "Approved first"),
+            submit_review(rev2_headers, "rejected", "Rejected second"),
+        ])
+    else:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(submit_review, rev1_headers, "approved", "Approved first")
+            f2 = pool.submit(submit_review, rev2_headers, "rejected", "Rejected first")
+            codes = sorted([f1.result(), f2.result()])
+
+    assert codes == [200, 409]
+
+
+def test_bad_files_rejected():
+    from routers.claims import get_genai_client
+
+    _, headers = _create_user_and_headers("badfile@example.com", "EMPLOYEE")
+    app.dependency_overrides[get_genai_client] = lambda: _make_fake_llm("{}")
+    try:
+        wrong_mime = client.post(
+            "/claims/upload",
+            files={"file": ("script.txt", b"hello", "text/plain")},
+            headers=headers,
+        )
+        assert wrong_mime.status_code == 400
+
+        bad_sig = client.post(
+            "/claims/upload",
+            files={"file": ("fake.pdf", b"not-a-pdf", "application/pdf")},
+            headers=headers,
+        )
+        assert bad_sig.status_code == 415
+    finally:
+        app.dependency_overrides.pop(get_genai_client, None)
+
+
+def test_ai_timeout_returns_504():
+    from routers.claims import get_genai_client
+
+    class _SlowModels:
+        async def generate_content(self, **kwargs):
+            raise TimeoutError("simulated timeout")
+
+    slow_llm = SimpleNamespace(aio=SimpleNamespace(models=_SlowModels()))
+    app.dependency_overrides[get_genai_client] = lambda: slow_llm
+    try:
+        res = client.post(
+            "/claims/upload",
+            files={"file": ("slow.png", b"\x89PNG\r\n\x1a\nslow-bytes", "image/png")},
+            headers=_get_auth_headers(),
+        )
+        assert res.status_code == 504
+    finally:
+        app.dependency_overrides.pop(get_genai_client, None)
+
+
+def test_prefill_returns_extracted_fields_without_saving():
+    from routers.claims import get_genai_client
+
+    _, headers = _create_user_and_headers("prefill_emp@example.com", "EMPLOYEE")
+    payload = _packet(
+        [{
+            "title": "Flight Chennai to Surat",
+            "claim_number": "PNR-7788",
+            "amount": 7318.0,
+            "currency": "INR",
+            "category": "Travel",
+            "expense_date": "2026-11-08",
+        }],
+        document_type="receipt",
+    )
+    app.dependency_overrides[get_genai_client] = lambda: _make_fake_llm(payload)
+    try:
+        res = client.post(
+            "/claims/prefill",
+            files={"file": ("ticket.png", b"\x89PNG\r\n\x1a\nprefill-bytes", "image/png")},
+            headers=headers,
+        )
+        assert res.status_code == 200
+        data = res.json()
+        assert data["title"] == "Flight Chennai to Surat"
+        assert data["amount"] == "7318.00"
+        assert data["claim_number"] == "PNR-7788"
+        # Ensure nothing was persisted yet
+        assert client.get("/claims", headers=headers).json() == []
+    finally:
+        app.dependency_overrides.pop(get_genai_client, None)
+
+
+def test_admin_endpoints_enforce_rbac_and_update_limits_and_roles():
+    _, emp_headers = _create_user_and_headers("adm_test_emp@example.com", "EMPLOYEE")
+    target_id, _ = _create_user_and_headers("adm_test_target@example.com", "EMPLOYEE")
+    admin_id, admin_headers = _create_user_and_headers("adm_test_admin@example.com", "ADMIN")
+
+    # Employee is strictly blocked by backend
+    assert client.get("/admin/users", headers=emp_headers).status_code == 403
+    assert client.get("/admin/limits", headers=emp_headers).status_code == 403
+    assert client.get("/admin/audit", headers=emp_headers).status_code == 403
+    assert client.patch(f"/admin/users/{target_id}/role", json={"role": "admin"}, headers=emp_headers).status_code == 403
+
+    # Admin can promote target, cannot demote self
+    promoted = client.patch(f"/admin/users/{target_id}/role", json={"role": "reviewer"}, headers=admin_headers)
+    assert promoted.status_code == 200
+    assert promoted.json()["role"] == "reviewer"
+
+    self_demote = client.patch(f"/admin/users/{admin_id}/role", json={"role": "employee"}, headers=admin_headers)
+    assert self_demote.status_code == 400
+
+    # Admin can read and update expense limits (restore original afterwards)
+    orig = client.get("/admin/limits", headers=admin_headers).json()
+    meal_orig = next(x for x in orig if x["category"] == "meal")
+    try:
+        upd = client.patch(
+            "/admin/limits/meal",
+            json={"max_amount_inr": "7500.00", "submission_deadline_days": 21},
+            headers=admin_headers,
+        )
+        assert upd.status_code == 200
+        assert upd.json()["max_amount_inr"] == "7500.00"
+        assert upd.json()["submission_deadline_days"] == 21
+    finally:
+        client.patch(
+            "/admin/limits/meal",
+            json={
+                "max_amount_inr": meal_orig["max_amount_inr"],
+                "submission_deadline_days": meal_orig["submission_deadline_days"],
+            },
+            headers=admin_headers,
+        )
+
+    assert client.get("/admin/audit", headers=admin_headers).status_code == 200

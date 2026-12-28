@@ -1,19 +1,24 @@
+import csv
 from datetime import datetime, timezone
+from decimal import Decimal
 import hashlib
+import io
 from pathlib import Path
 import uuid
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import Response
 from google import genai
 from google.genai import types
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from auth import get_current_user, require_role
 from database import get_db
 from models import AuditLog, Claim, ClaimAttachment, User
+from rules import evaluate_policy_checks
 from schemas import (
     AttachmentResponse,
     AuditLogResponse,
@@ -45,6 +50,50 @@ from services.files import (
 router = APIRouter(prefix="/claims", tags=["Claims"])
 
 UPLOAD_DIR = DEFAULT_UPLOAD_DIR
+
+
+VENDOR_DETAIL_KEYS = ("vendor", "merchant", "airline", "hospital", "garage_name", "hotel", "provider")
+
+
+def _vendor_key(claim: Claim) -> str:
+    details = claim.details or {}
+    lowered = {str(k).strip().lower(): str(v).strip().lower() for k, v in details.items() if v}
+    for key in VENDOR_DETAIL_KEYS:
+        if lowered.get(key):
+            return lowered[key]
+    return (claim.title or "").strip().lower()
+
+
+def _find_duplicate_warnings(db: Session, claim: Claim) -> list[str]:
+    candidates = db.scalars(
+        select(Claim).where(
+            Claim.id != claim.id,
+            Claim.is_deleted.is_(False),
+            Claim.expense_date == claim.expense_date,
+            Claim.amount == claim.amount,
+            Claim.currency == claim.currency,
+        )
+    ).all()
+    target_vendor = _vendor_key(claim)
+    if not target_vendor:
+        return []
+    matches = [c.id for c in candidates if _vendor_key(c) == target_vendor]
+    if not matches:
+        return []
+    ids_str = ", ".join(f"#{cid}" for cid in matches[:5])
+    return [f"Possible duplicate: matches claim {ids_str} (same vendor/title, date, and amount)."]
+
+
+def _merge_warnings(existing: list[str], extra: list[str]) -> list[str]:
+    base = [w for w in (existing or []) if not w.startswith("Possible duplicate:")]
+    return [*base, *extra]
+
+
+def _csv_cell(value: object) -> str:
+    text = "" if value is None else str(value)
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return f"'{text}"
+    return text
 
 
 def get_genai_client(request: Request) -> genai.Client:
@@ -83,9 +132,11 @@ async def verify_claim_proofs(
     if not parts:
         raise HTTPException(status_code=404, detail="Attached files not found on disk.")
 
-    mismatches = await verify_proofs_with_ai(client, claim, parts)
+    mismatches, report = await verify_proofs_with_ai(client, claim, parts)
+    dup_warnings = _find_duplicate_warnings(db, claim)
 
-    claim.review_warnings = mismatches
+    claim.review_warnings = [*mismatches, *dup_warnings]
+    claim.verification_report = report
     claim.last_verified_at = datetime.now(timezone.utc)
     claim.last_verified_status = "mismatch" if mismatches else "verified"
     note = (
@@ -106,6 +157,29 @@ async def verify_claim_proofs(
     db.commit()
     db.refresh(claim)
     return claim
+
+
+@router.post("/prefill")
+async def prefill_claim_from_receipt(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    client: genai.Client = Depends(get_genai_client),
+):
+    """Extract fields from a receipt for employee review before submitting (does not save)."""
+    file_bytes = await read_and_validate_upload(file)
+    packet = await extract_claim_packet(client, file_bytes, file.content_type)
+    first = packet.claims[0]
+    details_dict = {entry.key: entry.value for entry in first.details}
+    return {
+        "document_type": packet.document_type,
+        "title": first.title,
+        "claim_number": first.claim_number,
+        "amount": str(first.amount.quantize(Decimal("0.01"))) if hasattr(first.amount, "quantize") else str(first.amount),
+        "currency": first.currency,
+        "category": first.category,
+        "expense_date": str(first.expense_date),
+        "details": details_dict,
+    }
 
 
 @router.post("/upload", response_model=list[ClaimResponse], status_code=status.HTTP_201_CREATED)
@@ -137,6 +211,9 @@ async def upload_claim_receipt(
     try:
         db.flush()
         for c in new_claims:
+            dups = _find_duplicate_warnings(db, c)
+            if dups:
+                c.review_warnings = _merge_warnings(c.review_warnings, dups)
             db.add(
                 ClaimAttachment(
                     claim_id=c.id,
@@ -192,6 +269,9 @@ def create_claim(
     db.add(new_claim)
     try:
         db.flush()
+        dups = _find_duplicate_warnings(db, new_claim)
+        if dups:
+            new_claim.review_warnings = _merge_warnings(new_claim.review_warnings, dups)
         db.add(
             AuditLog(
                 claim_id=new_claim.id,
@@ -211,6 +291,75 @@ def create_claim(
         )
     db.refresh(new_claim)
     return new_claim
+
+
+@router.get("/export")
+def export_claims_csv(
+    status_filter: ClaimStatus | None = Query(default=None, alias="status"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Export visible active claims as CSV (formula-injection safe)."""
+    stmt = select(Claim).where(Claim.is_deleted.is_(False))
+    if current_user.role == UserRole.EMPLOYEE:
+        stmt = stmt.where(Claim.user_id == current_user.id)
+    if status_filter is not None:
+        stmt = stmt.where(Claim.status == status_filter)
+    claims = db.scalars(stmt.order_by(Claim.id.desc())).all()
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow([
+        "id",
+        "claim_number",
+        "title",
+        "category",
+        "amount",
+        "currency",
+        "expense_date",
+        "status",
+        "is_closed",
+        "last_verified_status",
+        "policy_violations",
+        "warnings",
+        "reviewed_by_email",
+        "reviewed_at",
+        "created_at",
+    ])
+    for c in claims:
+        checks = evaluate_policy_checks(
+            category=c.category,
+            title=c.title,
+            amount=c.amount,
+            currency=c.currency,
+            expense_date=c.expense_date,
+            submitted_on=c.created_at.date(),
+        )
+        violations = "; ".join(ch["detail"] for ch in checks if ch["status"] == "failed")
+        warnings = "; ".join(c.review_warnings or [])
+        writer.writerow([
+            _csv_cell(c.id),
+            _csv_cell(c.claim_number),
+            _csv_cell(c.title),
+            _csv_cell(c.category),
+            _csv_cell(c.amount),
+            _csv_cell(c.currency),
+            _csv_cell(c.expense_date),
+            _csv_cell(c.status.value),
+            _csv_cell(c.is_closed),
+            _csv_cell(c.last_verified_status),
+            _csv_cell(violations),
+            _csv_cell(warnings),
+            _csv_cell(c.reviewed_by_email),
+            _csv_cell(c.reviewed_at.isoformat() if c.reviewed_at else ""),
+            _csv_cell(c.created_at.isoformat() if c.created_at else ""),
+        ])
+
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="claims_export.csv"'},
+    )
 
 
 @router.get("/{claim_id}", response_model=ClaimResponse)
@@ -268,6 +417,8 @@ def update_claim(
             setattr(claim, field, value)
     if claim.last_verified_status is not None:
         claim.last_verified_status = "stale"
+    claim.version = (claim.version or 1) + 1
+    claim.review_warnings = _merge_warnings(claim.review_warnings, _find_duplicate_warnings(db, claim))
     db.add(
         AuditLog(
             claim_id=claim.id,
@@ -349,10 +500,10 @@ def review_claim(
             status_code=status.HTTP_409_CONFLICT,
             detail="Claim is permanently closed and cannot be modified.",
         )
-    if claim.user_id == current_user.id and current_user.role != UserRole.ADMIN:
+    if claim.user_id == current_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Reviewers cannot approve or reject their own claims.",
+            detail="Users cannot approve, reject, or override their own claims.",
         )
     if claim.status != ClaimStatus.PENDING and current_user.role != UserRole.ADMIN:
         raise HTTPException(
@@ -366,11 +517,36 @@ def review_claim(
             detail="A non-empty review_note is required when rejecting a claim.",
         )
 
+    expected_v = review.expected_version if review.expected_version is not None else claim.version
+    if claim.version != expected_v:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Claim was modified by another reviewer. Refresh and try again.",
+        )
+
     old_status = claim.status.value
-    claim.status = review.status
-    claim.review_note = note or None
-    claim.reviewed_by = current_user.id
-    claim.reviewed_at = datetime.now(timezone.utc)
+    res = db.execute(
+        update(Claim)
+        .where(
+            Claim.id == claim_id,
+            Claim.version == expected_v,
+            Claim.is_deleted.is_(False),
+            Claim.is_closed.is_(False),
+        )
+        .values(
+            status=review.status,
+            review_note=note or None,
+            reviewed_by=current_user.id,
+            reviewed_at=datetime.now(timezone.utc),
+            version=expected_v + 1,
+        )
+    )
+    if res.rowcount != 1:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Claim was modified by another reviewer. Refresh and try again.",
+        )
     db.add(
         AuditLog(
             claim_id=claim.id,
@@ -420,6 +596,7 @@ def followup_claim(
 
     old_status = claim.status.value
     claim.status = ClaimStatus.PENDING
+    claim.version = (claim.version or 1) + 1
     db.add(
         AuditLog(
             claim_id=claim.id,
@@ -454,7 +631,13 @@ def close_claim(
             status_code=status.HTTP_409_CONFLICT,
             detail="Cannot close a pending claim. Approve or reject it first.",
         )
+    if claim.user_id == current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admins cannot close their own claims.",
+        )
     claim.is_closed = True
+    claim.version = (claim.version or 1) + 1
     db.add(
         AuditLog(
             claim_id=claim.id,
@@ -581,6 +764,8 @@ async def add_claim_attachment(
         claim.requested_items = updated_reqs
     if claim.last_verified_status is not None:
         claim.last_verified_status = "stale"
+    claim.version = (claim.version or 1) + 1
+    claim.review_warnings = _merge_warnings(claim.review_warnings, _find_duplicate_warnings(db, claim))
     db.add(attachment)
     db.add(
         AuditLog(

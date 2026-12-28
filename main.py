@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from google import genai
@@ -8,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from config import settings
 from database import get_db
-from routers import auth, claims
+from routers import admin, auth, claims
 
 
 @asynccontextmanager
@@ -19,8 +20,17 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Claims API", lifespan=lifespan)
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.CORS_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
+)
+
 app.include_router(auth.router)
 app.include_router(claims.router)
+app.include_router(admin.router)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 

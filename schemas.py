@@ -1,9 +1,10 @@
 from datetime import date, datetime
+from decimal import Decimal
 from enum import Enum
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, field_validator
 
-from rules import get_rules
+from rules import evaluate_policy_checks, get_rules
 
 
 class ClaimStatus(str, Enum):
@@ -30,7 +31,7 @@ class TimelineEvent(BaseModel):
 
 class LineItem(BaseModel):
     description: str = Field(..., min_length=1, max_length=200)
-    amount: float = Field(..., description="Line item amount (negative for credits/refunds)")
+    amount: Decimal = Field(..., description="Line item amount (negative for credits/refunds)")
     source: Literal["invoice", "ancillary", "credit_note"] = Field(
         default="invoice",
         description=(
@@ -50,14 +51,14 @@ class ClaimCreate(BaseModel):
         description="Claim reference number if present on the document (e.g., MTR/26/0917/00482)",
         examples=["MTR/26/0917/00482"],
     )
-    amount: float = Field(
+    amount: Decimal = Field(
         ...,
         gt=0,
         le=10_000_000,
         description="Total amount claimed (not estimated repair cost or indicative net amount)",
         examples=[40000.0],
     )
-    estimated_repair_cost: float | None = Field(
+    estimated_repair_cost: Decimal | None = Field(
         default=None,
         gt=0,
         le=10_000_000,
@@ -67,7 +68,7 @@ class ClaimCreate(BaseModel):
         ),
         examples=[44840.0],
     )
-    indicative_net_amount: float | None = Field(
+    indicative_net_amount: Decimal | None = Field(
         default=None,
         gt=0,
         le=10_000_000,
@@ -157,11 +158,11 @@ class ClaimExtract(ClaimCreate):
             "For general: vendor, payment_method."
         ),
     )
-    subtotal: float | None = Field(
+    subtotal: Decimal | None = Field(
         default=None,
         description="Printed pre-tax subtotal on the invoice if listed separately",
     )
-    tax_amount: float | None = Field(
+    tax_amount: Decimal | None = Field(
         default=None,
         description="Printed GST/tax amount on the invoice if listed separately",
     )
@@ -225,9 +226,11 @@ class ClaimResponse(ClaimCreate):
     user_id: int
     status: ClaimStatus = ClaimStatus.PENDING
     is_closed: bool = False
+    version: int = 1
     details: dict[str, str] = Field(default_factory=dict)
     requested_items: list[RequestedItem] = Field(default_factory=list)
     review_warnings: list[str] = Field(default_factory=list)
+    verification_report: list[dict] = Field(default_factory=list)
     last_verified_at: datetime | None = None
     last_verified_status: str | None = None
     file_key: str | None = None
@@ -237,6 +240,18 @@ class ClaimResponse(ClaimCreate):
     reviewed_by_email: str | None = None
     reviewed_at: datetime | None = None
     created_at: datetime
+
+    @computed_field
+    @property
+    def policy_checks(self) -> list[dict[str, str]]:
+        return evaluate_policy_checks(
+            category=self.category,
+            title=self.title,
+            amount=self.amount,
+            currency=self.currency,
+            expense_date=self.expense_date,
+            submitted_on=self.created_at.date(),
+        )
 
     @computed_field
     @property
@@ -256,6 +271,7 @@ class ClaimResponse(ClaimCreate):
 class ClaimReviewRequest(BaseModel):
     status: Literal[ClaimStatus.APPROVED, ClaimStatus.REJECTED]
     review_note: str | None = Field(default=None, max_length=500)
+    expected_version: int | None = Field(default=None, ge=1)
 
 
 class ClaimFollowupRequest(BaseModel):
@@ -265,7 +281,7 @@ class ClaimFollowupRequest(BaseModel):
 class ClaimUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=3, max_length=100)
     claim_number: str | None = Field(default=None, max_length=100)
-    amount: float | None = Field(default=None, gt=0, le=10_000_000)
+    amount: Decimal | None = Field(default=None, gt=0, le=10_000_000)
     currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
     category: str | None = None
     expense_date: date | None = None

@@ -15,7 +15,7 @@
     <div class="topbar-inner">
       <div class="brand">
         <h1>Claims Ledger</h1>
-        <span class="brand-tag">Reimbursement &amp; proof verification</span>
+        <span class="brand-tag">Expense reimbursement &amp; verification</span>
       </div>
       <div id="user-info" class="user-bar hidden">
         <span id="user-email" class="user-email"></span>
@@ -34,6 +34,9 @@
           <button id="tab-register" type="button" class="auth-tab" role="tab" aria-selected="false" aria-controls="auth-form">Create account</button>
         </div>
         <div class="panel-body">
+          <div id="session-expired-banner" class="callout callout-warn hidden" role="alert">
+            Your session expired. Please sign in again to continue.
+          </div>
           <form id="auth-form" class="auth-form" novalidate>
             <div class="field">
               <label for="auth-email">Work email</label>
@@ -53,86 +56,183 @@
 
     <!-- Authenticated App View -->
     <div id="app-section" class="hidden">
-      <!-- Summary / Filter Strip -->
-      <div class="filter-strip" role="group" aria-label="Filter claims by status">
-        <button type="button" class="filter-btn" data-filter="all" aria-pressed="true">
-          <span id="count-all" class="filter-count">0</span>
-          <span class="filter-label">All claims</span>
+      <!-- Role Navigation -->
+      <nav class="view-nav" aria-label="Workspace views">
+        <button type="button" class="view-tab" data-view="employee" aria-pressed="true">Submit &amp; Track</button>
+        <button id="nav-reviewer" type="button" class="view-tab hidden" data-view="reviewer" aria-pressed="false">
+          Review Queue <span id="nav-pending-count" class="nav-pill">0</span>
         </button>
-        <button type="button" class="filter-btn" data-filter="pending" aria-pressed="false">
-          <span id="count-pending" class="filter-count">0</span>
-          <span class="filter-label">Pending review</span>
-        </button>
-        <button type="button" class="filter-btn" data-filter="attention" aria-pressed="false">
-          <span id="count-attention" class="filter-count">0</span>
-          <span class="filter-label">Needs attention</span>
-        </button>
-        <button type="button" class="filter-btn" data-filter="approved" aria-pressed="false">
-          <span id="count-approved" class="filter-count">0</span>
-          <span class="filter-label">Approved</span>
-        </button>
-      </div>
+        <button id="nav-admin" type="button" class="view-tab hidden" data-view="admin" aria-pressed="false">Admin Console</button>
+      </nav>
 
-      <!-- Submit New Claim Panel -->
-      <details id="new-claim-details" class="panel new-claim-panel" open>
-        <summary>Submit a new claim</summary>
-        <form id="new-claim-form" class="panel-body" novalidate>
-          <div class="form-grid">
-            <div class="field">
-              <label for="f-category">Category</label>
-              <select id="f-category" name="category">
-                <option value="Travel">Travel</option>
-                <option value="Meal">Meal</option>
-                <option value="Medical">Medical</option>
-                <option value="Motor">Motor</option>
-                <option value="Office Expense">Office Expense</option>
-                <option value="Other">Other</option>
-              </select>
+      <!-- Global inline error state -->
+      <div id="app-error" class="callout callout-warn hidden" role="alert"></div>
+
+      <!-- VIEW 1: Employee Submit & Track -->
+      <section id="view-employee" aria-label="Submit and track claims">
+        <!-- Submit New Claim Panel -->
+        <details id="new-claim-details" class="panel new-claim-panel" open>
+          <summary>Submit a new expense claim</summary>
+          <div class="panel-body">
+            <!-- Step 1: AI Auto-fill from Receipt -->
+            <div class="prefill-bar">
+              <div>
+                <strong>Step 1 — Upload receipt to auto-fill</strong>
+                <div class="field-hint">Upload a PDF/photo or snap one on your phone. Review every field before submitting.</div>
+              </div>
+              <div class="btn-group">
+                <label class="btn btn-primary btn-sm">
+                  Upload &amp; scan
+                  <input id="prefill-file" type="file" accept=".pdf,.png,.jpg,.jpeg" class="visually-hidden" />
+                </label>
+                <label class="btn btn-secondary btn-sm mobile-camera-btn">
+                  Take photo
+                  <input id="prefill-camera" type="file" accept="image/*" capture="environment" class="visually-hidden" />
+                </label>
+              </div>
             </div>
-            <div class="field">
-              <label for="f-title">Title <span aria-hidden="true">*</span></label>
-              <input id="f-title" name="title" type="text" minlength="3" maxlength="100" required />
-            </div>
-            <div class="field">
-              <label for="f-number">Reference / Booking #</label>
-              <input id="f-number" name="claim_number" type="text" maxlength="100" autocorrect="off" spellcheck="false" />
-            </div>
-            <div class="field">
-              <label for="f-amount">Amount <span aria-hidden="true">*</span></label>
-              <input id="f-amount" name="amount" type="number" step="0.01" min="0.01" required />
-            </div>
-            <div class="field">
-              <label for="f-currency">Currency</label>
-              <input id="f-currency" name="currency" type="text" maxlength="3" value="INR" pattern="[A-Za-z]{3}" autocorrect="off" spellcheck="false" />
-            </div>
-            <div class="field">
-              <label for="f-date">Expense date <span aria-hidden="true">*</span></label>
-              <input id="f-date" name="expense_date" type="date" required />
-            </div>
+            <div id="prefill-status" class="prefill-status hidden" role="status" aria-live="polite"></div>
+
+            <!-- Step 2: Review AI-filled fields & submit -->
+            <form id="new-claim-form" class="step-form" novalidate>
+              <div class="step-label">Step 2 — Check fields &amp; submit</div>
+              <div class="form-grid">
+                <div class="field">
+                  <label for="f-category">Category</label>
+                  <select id="f-category" name="category">
+                    <option value="Travel">Travel</option>
+                    <option value="Meal">Meal</option>
+                    <option value="Medical">Medical</option>
+                    <option value="Office">Office</option>
+                    <option value="General">General</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="f-title">Title <span aria-hidden="true">*</span></label>
+                  <input id="f-title" name="title" type="text" minlength="3" maxlength="100" required />
+                </div>
+                <div class="field">
+                  <label for="f-number">Reference / Booking #</label>
+                  <input id="f-number" name="claim_number" type="text" maxlength="100" autocorrect="off" spellcheck="false" />
+                </div>
+                <div class="field">
+                  <label for="f-amount">Amount <span aria-hidden="true">*</span></label>
+                  <input id="f-amount" name="amount" type="number" step="0.01" min="0.01" required />
+                </div>
+                <div class="field">
+                  <label for="f-currency">Currency</label>
+                  <input id="f-currency" name="currency" type="text" maxlength="3" value="INR" pattern="[A-Za-z]{3}" autocorrect="off" spellcheck="false" />
+                </div>
+                <div class="field">
+                  <label for="f-date">Expense date <span aria-hidden="true">*</span></label>
+                  <input id="f-date" name="expense_date" type="date" required />
+                </div>
+              </div>
+
+              <div id="custom-fields" class="form-stack"></div>
+              <div id="proof-fields" class="form-stack"></div>
+
+              <div class="form-footer">
+                <div class="btn-group">
+                  <button id="add-custom-field-btn" type="button" class="btn-secondary btn-sm">+ Custom field</button>
+                  <button id="add-proof-field-btn" type="button" class="btn-secondary btn-sm">+ Supporting proof</button>
+                  <label class="btn btn-secondary btn-sm">
+                    Main file
+                    <input id="f-main-file" type="file" accept=".pdf,.png,.jpg,.jpeg" class="visually-hidden" />
+                  </label>
+                  <span id="main-file-name" class="file-selected">No main file selected</span>
+                </div>
+                <button id="submit-claim-btn" type="submit" class="btn-primary">Submit &amp; verify</button>
+              </div>
+            </form>
           </div>
+        </details>
 
-          <div id="custom-fields" class="form-stack"></div>
-          <div id="proof-fields" class="form-stack"></div>
+        <!-- Summary / Filter Strip -->
+        <div class="filter-strip" role="group" aria-label="Filter claims by status">
+          <button type="button" class="filter-btn" data-filter="all" aria-pressed="true">
+            <span id="count-all" class="filter-count">0</span>
+            <span class="filter-label">All claims</span>
+          </button>
+          <button type="button" class="filter-btn" data-filter="pending" aria-pressed="false">
+            <span id="count-pending" class="filter-count">0</span>
+            <span class="filter-label">Pending review</span>
+          </button>
+          <button type="button" class="filter-btn" data-filter="attention" aria-pressed="false">
+            <span id="count-attention" class="filter-count">0</span>
+            <span class="filter-label">Needs attention</span>
+          </button>
+          <button type="button" class="filter-btn" data-filter="approved" aria-pressed="false">
+            <span id="count-approved" class="filter-count">0</span>
+            <span class="filter-label">Approved</span>
+          </button>
+          <button id="export-csv-btn" type="button" class="filter-btn filter-export">
+            <span class="filter-export-title">Export CSV</span>
+            <span class="filter-label">Download visible</span>
+          </button>
+        </div>
 
-          <div class="form-footer">
-            <div class="btn-group">
-              <button id="add-custom-field-btn" type="button" class="btn-secondary btn-sm">+ Custom field</button>
-              <button id="add-proof-field-btn" type="button" class="btn-secondary btn-sm">+ Labeled proof</button>
-              <label class="btn btn-secondary btn-sm">
-                Choose main file
-                <input id="f-main-file" type="file" accept=".pdf,.png,.jpg,.jpeg" class="visually-hidden" />
-              </label>
-              <span id="main-file-name" class="file-selected">No main file selected</span>
-            </div>
-            <button id="submit-claim-btn" type="submit" class="btn-primary">Submit &amp; verify</button>
-          </div>
-        </form>
-      </details>
-
-      <!-- Claims List -->
-      <section aria-labelledby="claims-heading">
-        <h2 id="claims-heading" class="visually-hidden">Claims</h2>
+        <!-- Claims List -->
         <div id="claims-list" class="claims-list"></div>
+      </section>
+
+      <!-- VIEW 2: Reviewer Pending Queue (Side-by-side) -->
+      <section id="view-reviewer" class="hidden" aria-label="Reviewer pending queue">
+        <div class="review-layout">
+          <aside class="panel review-queue-pane" aria-label="Pending claims queue">
+            <div class="panel-header">
+              <h2 class="panel-title">Pending queue</h2>
+              <span id="queue-count" class="badge badge-pending">0</span>
+            </div>
+            <div id="review-queue-list" class="queue-list"></div>
+          </aside>
+
+          <div id="review-detail-pane" class="panel review-detail-pane">
+            <div class="empty-state">
+              <strong>Select a pending claim</strong>
+              Choose a claim from the queue to inspect the receipt alongside claimed and extracted values.
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: Admin Console -->
+      <section id="view-admin" class="hidden" aria-label="Admin console">
+        <div class="panel">
+          <div class="panel-header">
+            <h2 class="panel-title">Export &amp; reporting</h2>
+            <button id="admin-export-csv-btn" type="button" class="btn-primary btn-sm">Export all claims (CSV)</button>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h2 class="panel-title">User roles</h2>
+          </div>
+          <div class="panel-body table-wrap">
+            <div id="admin-users-container"></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h2 class="panel-title">Expense category limits</h2>
+            <span class="field-hint">Runtime limits (reset on server restart)</span>
+          </div>
+          <div class="panel-body table-wrap">
+            <div id="admin-limits-container"></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h2 class="panel-title">Audit history</h2>
+            <button id="admin-refresh-audit-btn" type="button" class="btn-secondary btn-sm">Refresh</button>
+          </div>
+          <div class="panel-body table-wrap">
+            <div id="admin-audit-container"></div>
+          </div>
+        </div>
       </section>
     </div>
   </main>

@@ -1,5 +1,20 @@
 from datetime import date, datetime, timezone
-from sqlalchemy import Boolean, Date, DateTime, Enum as SAEnum, Float, ForeignKey, Index, JSON, String, text
+from decimal import Decimal
+from sqlalchemy import (
+    Boolean,
+    DDL,
+    Date,
+    DateTime,
+    Enum as SAEnum,
+    ForeignKey,
+    Index,
+    Integer,
+    JSON,
+    Numeric,
+    String,
+    event,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from database import Base
 from schemas import ClaimStatus, UserRole
@@ -20,9 +35,9 @@ class Claim(Base):
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
     title: Mapped[str] = mapped_column(String(100))
     claim_number: Mapped[str | None] = mapped_column(String(100), index=True, nullable=True)
-    amount: Mapped[float] = mapped_column(Float)
-    estimated_repair_cost: Mapped[float | None] = mapped_column(Float, nullable=True)
-    indicative_net_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    estimated_repair_cost: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    indicative_net_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     currency: Mapped[str] = mapped_column(String(3), default="INR")
     category: Mapped[str] = mapped_column(String(50))
     expense_date: Mapped[date] = mapped_column(Date)
@@ -38,6 +53,7 @@ class Claim(Base):
     review_warnings: Mapped[list[str]] = mapped_column(JSON, default=list)
     last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_verified_status: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    verification_report: Mapped[list[dict]] = mapped_column(JSON, default=list)
     file_hash: Mapped[str | None] = mapped_column(
         String(64), index=True, nullable=True
     )
@@ -47,6 +63,7 @@ class Claim(Base):
     )
     is_closed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"))
     review_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
     reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -127,5 +144,48 @@ class ClaimAttachment(Base):
     )
 
     claim: Mapped["Claim"] = relationship(back_populates="attachments")
+
+
+# Database-level immutability for audit_logs (append-only)
+event.listen(
+    AuditLog.__table__,
+    "after_create",
+    DDL(
+        "CREATE OR REPLACE FUNCTION prevent_audit_log_mutation() "
+        "RETURNS TRIGGER AS $$ "
+        "BEGIN "
+        "RAISE EXCEPTION 'audit_logs is append-only: % is not allowed', TG_OP; "
+        "END; "
+        "$$ LANGUAGE plpgsql;"
+    ).execute_if(dialect="postgresql"),
+)
+event.listen(
+    AuditLog.__table__,
+    "after_create",
+    DDL(
+        "DROP TRIGGER IF EXISTS trg_audit_logs_immutable ON audit_logs; "
+        "CREATE TRIGGER trg_audit_logs_immutable "
+        "BEFORE UPDATE OR DELETE ON audit_logs "
+        "FOR EACH ROW EXECUTE FUNCTION prevent_audit_log_mutation();"
+    ).execute_if(dialect="postgresql"),
+)
+event.listen(
+    AuditLog.__table__,
+    "after_create",
+    DDL(
+        "CREATE TRIGGER IF NOT EXISTS trg_audit_logs_no_update "
+        "BEFORE UPDATE ON audit_logs "
+        "BEGIN SELECT RAISE(ABORT, 'audit_logs is append-only'); END;"
+    ).execute_if(dialect="sqlite"),
+)
+event.listen(
+    AuditLog.__table__,
+    "after_create",
+    DDL(
+        "CREATE TRIGGER IF NOT EXISTS trg_audit_logs_no_delete "
+        "BEFORE DELETE ON audit_logs "
+        "BEGIN SELECT RAISE(ABORT, 'audit_logs is append-only'); END;"
+    ).execute_if(dialect="sqlite"),
+)
 
     
