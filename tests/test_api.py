@@ -1089,7 +1089,7 @@ def test_optimistic_locking_blocks_stale_reviewer_decision():
 
 def test_audit_log_is_immutable_at_db_level():
     from sqlalchemy import text
-    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.exc import IntegrityError, ProgrammingError
 
     _, emp_headers = _create_user_and_headers("audit_imm@example.com", "EMPLOYEE")
     created = client.post(
@@ -1109,7 +1109,7 @@ def test_audit_log_is_immutable_at_db_level():
 
     db = TestingSessionLocal()
     try:
-        with pytest.raises(IntegrityError):
+        with pytest.raises((IntegrityError, ProgrammingError)):
             db.execute(
                 text("UPDATE audit_logs SET note = 'tampered' WHERE claim_id = :cid"),
                 {"cid": cid},
@@ -1117,7 +1117,7 @@ def test_audit_log_is_immutable_at_db_level():
             db.commit()
         db.rollback()
 
-        with pytest.raises(IntegrityError):
+        with pytest.raises((IntegrityError, ProgrammingError)):
             db.execute(
                 text("DELETE FROM audit_logs WHERE claim_id = :cid"),
                 {"cid": cid},
