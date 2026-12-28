@@ -43,14 +43,14 @@ alembic/, samples/, uploads/
 ```mermaid
 stateDiagram-v2
     [*] --> pending : Create / Upload / Prefill + Submit
-    pending --> approved : Reviewer or Admin (not own claim)
-    pending --> rejected : Reviewer or Admin (note required, not own claim)
+    pending --> approved : Reviewer or Admin
+    pending --> rejected : Reviewer or Admin (note required)
     rejected --> pending : Owner Follow-up
-    approved --> approved : Admin Override (not own claim)
-    approved --> rejected : Admin Override (not own claim)
-    rejected --> approved : Admin Override (not own claim)
-    approved --> closed : Admin Permanent Close (not own claim)
-    rejected --> closed : Admin Permanent Close (not own claim)
+    approved --> approved : Admin Override
+    approved --> rejected : Admin Override
+    rejected --> approved : Admin Override
+    approved --> closed : Admin Permanent Close
+    rejected --> closed : Admin Permanent Close
     closed --> [*]
 ```
 
