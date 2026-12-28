@@ -4,16 +4,19 @@ An internal **employee expense reimbursement & approval API** built with **FastA
 
 Employees upload or photograph receipts to auto-fill claim fields, reviewers triage a side-by-side pending queue showing claimed vs. extracted values and broken policy rules, and admins manage roles, expense limits, immutable audit history, and CSV exports.
 
+**Live demo:** [https://claims-ai.onrender.com/](https://claims-ai.onrender.com/) · [API Docs](https://claims-ai.onrender.com/docs) · [Health](https://claims-ai.onrender.com/health)  
+*(Hosted on Render Free tier + Neon PostgreSQL — first load after idle may take ~30–50s.)*
+
 ---
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    UI["Role-based Web UI / API Client"] --> API["FastAPI"]
+    UI["Role-based Web UI / API Client"] --> API["FastAPI on Render (Docker)"]
     API --> AUTH["JWT + RBAC + Rate Limit"]
-    API --> DB[("PostgreSQL 16")]
-    API --> FS[("Local uploads/")]
+    API --> DB[("Neon PostgreSQL 16")]
+    API --> FS[("Local uploads/ (R2 planned)")]
     API --> LLM["Gemini 3.5 Flash Lite"]
 ```
 
@@ -97,10 +100,10 @@ Because admins cannot approve, reject, override, or close their own claims, anot
 | Metric | Value |
 | --- | --- |
 | API endpoints | `28` (`2` system, `3` auth, `18` claims / AI / workflow / CSV / audit, `5` admin) |
-| Database schema | `4` PostgreSQL tables, `20` Alembic migrations |
+| Database schema | `5` PostgreSQL tables (`users`, `claims`, `claim_attachments`, `audit_logs`, `policy_limits`), `21` Alembic migrations |
 | RBAC roles | `3` (`employee`, `reviewer`, `admin`) |
 | Automated tests | `37 passed` (PostgreSQL 16 in CI & SQLite locally) |
-| Python codebase | `3,876` lines across `15` files (app + scripts + tests, excluding migrations/static) |
+| Python codebase | `3,932` lines across `15` files (app + scripts + tests, excluding migrations/static) |
 | Max upload size | `10 MB` per file (magic-byte checked: `%PDF`, `PNG`, `JPEG`) |
 | Max PDF pages | `10` pages (`pypdf`, offloaded via `run_in_threadpool`) |
 | AI request timeout | `30s` (`asyncio.timeout`) |
@@ -182,6 +185,6 @@ uv run python scripts/benchmark_receipts.py
 
 ## Known Limitations
 
-- **Local file storage:** Proof files live in `uploads/` for local dev; production should swap `services/files.py` to private S3, Cloudflare R2, or MinIO.
-- **In-memory runtime limits & rate limiting:** Category limit updates and login rate-limit buckets reset on server restart; multi-worker deployments should back them with PostgreSQL/Redis.
+- **Local file storage (Cloudflare R2 planned):** Proof files currently live in `uploads/` (ephemeral on Render Free tier restarts); swapping `services/files.py` to **Cloudflare R2** (10 GB/month free, S3-compatible) is the next planned upgrade for persistent storage.
+- **In-memory login rate limiting:** Rate-limit buckets reset on server restart; multi-worker deployments should back them with PostgreSQL/Redis. (Category policy limits are already persisted in the `policy_limits` table.)
 - **Synchronous AI path:** Extraction and verification run inline with a `30s` timeout rather than via a background job queue (ARQ/Celery).
