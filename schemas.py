@@ -250,7 +250,9 @@ class ClaimResponse(ClaimCreate):
             amount=self.amount,
             currency=self.currency,
             expense_date=self.expense_date,
-            submitted_on=self.created_at.date(),
+            submitted_on=self.created_at,
+            incident_date=self.incident_date,
+            submission_date=self.submission_date,
         )
 
     @computed_field

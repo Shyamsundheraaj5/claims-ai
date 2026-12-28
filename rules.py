@@ -1,7 +1,9 @@
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Literal
+from zoneinfo import ZoneInfo
 
+IST = ZoneInfo("Asia/Kolkata")
 ExpenseCategory = Literal["travel", "meal", "medical", "office", "motor", "general"]
 
 # Policy configuration for employee expense reimbursement.
@@ -64,6 +66,14 @@ def get_rules(category: str, title: str = "") -> dict:
     return CATEGORY_RULES[classify_category(category, title)]
 
 
+def to_ist_date(dt: datetime | date) -> date:
+    """Convert a UTC/aware datetime (or naive UTC datetime) to an IST calendar date."""
+    if isinstance(dt, datetime):
+        aware = dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+        return aware.astimezone(IST).date()
+    return dt
+
+
 def evaluate_policy_checks(
     *,
     category: str,
@@ -71,9 +81,16 @@ def evaluate_policy_checks(
     amount: Decimal,
     currency: str,
     expense_date: date,
-    submitted_on: date,
+    submitted_on: datetime | date,
+    incident_date: date | None = None,
+    submission_date: date | None = None,
 ) -> list[dict[str, str]]:
-    """Evaluate reimbursement policy rules and return structured pass/fail checks."""
+    """Evaluate reimbursement policy rules and return structured checks.
+
+    - Server `created_at` (converted to IST) is treated as the authoritative submission date.
+    - Missing or invalid dates map to `manual_review` (never automatic rejection).
+    - Motor claims never fall back from missing `incident_date` to `expense_date`.
+    """
     kind = classify_category(category, title)
     rule = CATEGORY_RULES[kind]
     checks: list[dict[str, str]] = []
@@ -95,23 +112,53 @@ def evaluate_policy_checks(
     else:
         checks.append({
             "rule": "category_limit",
-            "status": "skipped",
+            "status": "manual_review",
             "detail": f"Manual FX check required for {currency} {amount.quantize(Decimal('0.01'))} ({kind} limit is INR {max_amt}).",
         })
 
     deadline_days: int = rule["submission_deadline_days"]
-    days_elapsed = (submitted_on - expense_date).days
-    if days_elapsed > deadline_days:
+    server_submitted_date = to_ist_date(submitted_on)
+
+    if kind == "motor" and incident_date is None:
+        checks.append({
+            "rule": "submission_deadline",
+            "status": "manual_review",
+            "detail": "Missing incident_date for motor claim — send to manual review (do not assume invoice/expense date).",
+        })
+        return checks
+
+    event_date = incident_date if kind == "motor" else (incident_date or expense_date)
+    if event_date is None:
+        checks.append({
+            "rule": "submission_deadline",
+            "status": "manual_review",
+            "detail": "Missing event date — send to manual review.",
+        })
+        return checks
+
+    days_elapsed = (server_submitted_date - event_date).days
+    if days_elapsed < 0:
+        checks.append({
+            "rule": "submission_deadline",
+            "status": "manual_review",
+            "detail": f"Invalid dates: server submission date ({server_submitted_date} IST) is before {'incident' if incident_date else 'expense'} date ({event_date}).",
+        })
+    elif days_elapsed > deadline_days:
+        doc_note = (
+            f" Document lists submission date {submission_date} — verify if received on paper/email."
+            if submission_date and submission_date != server_submitted_date
+            else ""
+        )
         checks.append({
             "rule": "submission_deadline",
             "status": "failed",
-            "detail": f"Late submission: {days_elapsed} days after expense date (max {deadline_days} days for {kind}).",
+            "detail": f"Late submission: {days_elapsed} days after {'incident' if incident_date else 'expense'} date (max {deadline_days} days for {kind}, submitted {server_submitted_date} IST).{doc_note}",
         })
     else:
         checks.append({
             "rule": "submission_deadline",
             "status": "passed",
-            "detail": f"Submitted within {deadline_days}-day {kind} deadline ({max(0, days_elapsed)} days elapsed).",
+            "detail": f"Submitted within {deadline_days}-day {kind} deadline ({days_elapsed} days elapsed, IST).",
         })
 
     return checks

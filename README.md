@@ -9,6 +9,28 @@ Employees upload or photograph receipts to auto-fill claim fields, reviewers tri
 
 ---
 
+## Scope
+
+`claims-ai` covers money an employee spends for work and asks the company to reimburse.
+
+**Supported expenses:**
+- **Travel:** flights, trains, cabs, fuel/mileage, parking, and tolls
+- **Accommodation & business meals**
+- **Office supplies & work equipment**
+- **Internet or phone bills**
+- **Training, certifications, and software subscriptions**
+
+**What the API handles:**
+- Login and role-based access (`employee`, `reviewer`, `admin`)
+- Claim creation, receipt upload, and AI extraction
+- Category limits, submission deadlines, and duplicate checks
+- Review, approve, reject, or request more proof
+- Status tracking, immutable audit history, and CSV export
+
+**Out of scope:** motor or health insurance claims, salary and payroll, vendor invoices, and company purchase orders.
+
+---
+
 ## Architecture
 
 ```mermaid

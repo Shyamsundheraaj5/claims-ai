@@ -333,7 +333,9 @@ def export_claims_csv(
             amount=c.amount,
             currency=c.currency,
             expense_date=c.expense_date,
-            submitted_on=c.created_at.date(),
+            submitted_on=c.created_at,
+            incident_date=c.incident_date,
+            submission_date=c.submission_date,
         )
         violations = "; ".join(ch["detail"] for ch in checks if ch["status"] == "failed")
         warnings = "; ".join(c.review_warnings or [])

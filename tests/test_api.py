@@ -1477,3 +1477,63 @@ def test_admin_endpoints_enforce_rbac_and_update_limits_and_roles():
         )
 
     assert client.get("/admin/audit", headers=admin_headers).status_code == 200
+
+
+def test_policy_deadline_uses_incident_and_submission_dates():
+    from datetime import date, datetime, timezone
+    from rules import evaluate_policy_checks
+
+    # Server created_at (converted to IST) is authoritative submission date.
+    # 2026-11-18T20:00:00Z is 2026-11-19 01:30 IST -> 12 days after 2026-11-07.
+    checks = evaluate_policy_checks(
+        category="Motor",
+        title="Motor Insurance Claim",
+        amount=Decimal("49090.00"),
+        currency="INR",
+        expense_date=date(2026, 11, 7),
+        submitted_on=datetime(2026, 11, 18, 20, 0, tzinfo=timezone.utc),
+        incident_date=date(2026, 11, 7),
+        submission_date=date(2026, 11, 19),
+    )
+    deadline = next(c for c in checks if c["rule"] == "submission_deadline")
+    assert deadline["status"] == "passed"
+    assert "12 days elapsed" in deadline["detail"]
+
+    # Motor claim missing incident_date must go to manual_review (no fallback to expense_date).
+    missing_incident = evaluate_policy_checks(
+        category="Motor",
+        title="Motor Insurance Claim",
+        amount=Decimal("49090.00"),
+        currency="INR",
+        expense_date=date(2026, 11, 15),
+        submitted_on=datetime(2026, 11, 19, 10, 0, tzinfo=timezone.utc),
+        incident_date=None,
+    )
+    assert next(c for c in missing_incident if c["rule"] == "submission_deadline")["status"] == "manual_review"
+
+    # Negative/invalid date order maps to manual_review, never failed.
+    invalid_order = evaluate_policy_checks(
+        category="Travel",
+        title="Flight Ticket",
+        amount=Decimal("5000.00"),
+        currency="INR",
+        expense_date=date(2026, 12, 30),
+        submitted_on=datetime(2026, 12, 28, 10, 0, tzinfo=timezone.utc),
+    )
+    assert next(c for c in invalid_order if c["rule"] == "submission_deadline")["status"] == "manual_review"
+
+    # Late server submission is flagged failed even if form lists an earlier date.
+    backdated = evaluate_policy_checks(
+        category="Motor",
+        title="Motor Insurance Claim",
+        amount=Decimal("49090.00"),
+        currency="INR",
+        expense_date=date(2026, 11, 7),
+        submitted_on=datetime(2026, 12, 28, 10, 0, tzinfo=timezone.utc),
+        incident_date=date(2026, 11, 7),
+        submission_date=date(2026, 11, 19),
+    )
+    bd_check = next(c for c in backdated if c["rule"] == "submission_deadline")
+    assert bd_check["status"] == "failed"
+    assert "51 days" in bd_check["detail"]
+    assert "2026-11-19" in bd_check["detail"]
