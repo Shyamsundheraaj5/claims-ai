@@ -154,7 +154,7 @@ event.listen(
         "CREATE OR REPLACE FUNCTION prevent_audit_log_mutation() "
         "RETURNS TRIGGER AS $$ "
         "BEGIN "
-        "RAISE EXCEPTION 'audit_logs is append-only: % is not allowed', TG_OP; "
+        "RAISE EXCEPTION 'audit_logs is append-only: %% is not allowed', TG_OP; "
         "END; "
         "$$ LANGUAGE plpgsql;"
     ).execute_if(dialect="postgresql"),
